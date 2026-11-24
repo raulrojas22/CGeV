@@ -5385,6 +5385,71 @@ normalize_chr_id <- function(x) {
 
 .gff_chr_name_map_cache <- new.env(parent = emptyenv())
 
+extract_chromosome_label_from_region_line <- function(ln) {
+    if (is.null(ln) || length(ln) == 0L || is.na(ln) || !nzchar(ln)) {
+        return(NULL)
+    }
+    tok <- strsplit(as.character(ln[[1L]]), "\t", fixed = TRUE)[[1L]]
+    if (length(tok) < 9L || !identical(tolower(trimws(tok[3L])), "region")) {
+        return(NULL)
+    }
+    chr_id <- trimws(tok[1L])
+    attrs <- tok[9L]
+    if (!nzchar(chr_id) || !nzchar(attrs)) {
+        return(NULL)
+    }
+    invalid_vals <- c("", "unknown", "un", "na", "none", ".")
+
+    # Prefer explicit chromosome=* attribute from GFF3 region declarations
+    m_chr <- stringr::str_match(attrs, "(?:^|;)chromosome=([^;]+)")[, 2L]
+    if (!is.na(m_chr)) {
+        val <- trimws(m_chr)
+        if (!tolower(val) %in% invalid_vals) {
+            return(list(chr_id = chr_id, label = val))
+        }
+    }
+
+    # Fall back to short Name=* attribute when chromosome=* is absent
+    m_name <- stringr::str_match(attrs, "(?:^|;)Name=([^;]+)")[, 2L]
+    if (!is.na(m_name)) {
+        val <- trimws(m_name)
+        if (!tolower(val) %in% invalid_vals && !identical(val, chr_id) &&
+            (nchar(val) <= 5L || grepl("^[0-9]+$", val))) {
+            return(list(chr_id = chr_id, label = val))
+        }
+    }
+
+    NULL
+}
+
+lookup_tabix_chromosome_label <- function(annotation_file_path, chr_id) {
+    chr_id <- trimws(as.character(chr_id %||% ""))
+    if (!nzchar(chr_id) || !is_tabix_annotation_file(annotation_file_path)) {
+        return(NULL)
+    }
+    if (!requireNamespace("Rsamtools", quietly = TRUE) ||
+        !requireNamespace("GenomicRanges", quietly = TRUE) ||
+        !requireNamespace("IRanges", quietly = TRUE)) {
+        return(NULL)
+    }
+    lines <- suppressWarnings(tryCatch({
+        tbx <- Rsamtools::TabixFile(annotation_file_path)
+        gr <- GenomicRanges::GRanges(chr_id, IRanges::IRanges(1L, 1L))
+        res <- Rsamtools::scanTabix(tbx, param = gr)
+        if (length(res) > 0L) as.character(res[[1L]]) else character(0)
+    }, error = function(e) character(0)))
+    if (length(lines) == 0L) {
+        return(NULL)
+    }
+    for (ln in lines) {
+        parsed <- extract_chromosome_label_from_region_line(ln)
+        if (!is.null(parsed) && identical(parsed$chr_id, chr_id) && nzchar(parsed$label)) {
+            return(parsed$label)
+        }
+    }
+    NULL
+}
+
 get_chromosome_name_map <- function(annotation_file_path) {
     if (is.null(annotation_file_path) || !nzchar(annotation_file_path) || !file.exists(annotation_file_path)) {
         return(list())
@@ -5397,7 +5462,7 @@ get_chromosome_name_map <- function(annotation_file_path) {
 
     name_map <- list()
 
-    # Read the top of the GFF where region declarations are typically located
+    # Read the top of the GFF where initial region declarations are typically located
     tryCatch(
         {
             con <- if (grepl("\\.gz$", annotation_file_path)) gzfile(annotation_file_path, "r") else file(annotation_file_path, "r")
@@ -5407,27 +5472,9 @@ get_chromosome_name_map <- function(annotation_file_path) {
             region_lines <- grep("\\tregion\\t", lines, value = TRUE, ignore.case = TRUE)
             if (length(region_lines) > 0) {
                 for (ln in region_lines) {
-                    tok <- strsplit(ln, "\\t")[[1]]
-                    if (length(tok) < 9) next
-                    chr_id <- trimws(tok[1])
-                    attrs <- tok[9]
-
-                    # Check for chromosome=*
-                    m_chr <- stringr::str_match(attrs, "(?:^|;)chromosome=([^;]+)")[, 2]
-                    if (!is.na(m_chr) && nzchar(trimws(m_chr))) {
-                        name_map[[chr_id]] <- paste("Chr", trimws(m_chr))
-                        next
-                    }
-
-                    # Check for Name=*
-                    m_name <- stringr::str_match(attrs, "(?:^|;)Name=([^;]+)")[, 2]
-                    if (!is.na(m_name) && nzchar(trimws(m_name))) {
-                        val <- trimws(m_name)
-                        # Exclude non-chromosomal names like Pltd, MT, etc if they don't look intuitive
-                        # Although user might like MT or Pltd. Let's just use it if it's short.
-                        if (nchar(val) <= 5 || grepl("^[0-9]+$", val)) {
-                            name_map[[chr_id]] <- if (grepl("^[0-9]+$", val)) paste("Chr", val) else val
-                        }
+                    parsed <- extract_chromosome_label_from_region_line(ln)
+                    if (!is.null(parsed) && nzchar(parsed$label)) {
+                        name_map[[parsed$chr_id]] <- parsed$label
                     }
                 }
             }
@@ -5475,26 +5522,23 @@ get_short_chromosome_name <- function(chr_id, annotation_file_path, use_report_m
             rp <- get_assembly_report_path_for_annotation(annotation_file_path, base_dir = ".")
         }
         if (nzchar(rp) && file.exists(rp)) {
-            rep_key <- normalizePath(rp, winslash = "/", mustWork = FALSE)
-            if (exists(rep_key, envir = .assembly_report_cache, inherits = FALSE)) {
-                rep_info <- get(rep_key, envir = .assembly_report_cache, inherits = FALSE)
-                rep_map <- rep_info$chr_map
-                if (is.list(rep_map) && length(rep_map) > 0) {
-                    lookup_keys <- unique(c(
-                        tolower(trimws(chr_id)),
-                        tolower(trimws(sub("\\.\\d+$", "", chr_id))),
-                        normalize_chr_id(chr_id)
-                    ))
-                    for (kk in lookup_keys) {
-                        if (!nzchar(kk)) next
-                        hit <- rep_map[[kk]]
-                        if (!is.null(hit)) {
-                            hit_txt <- trimws(as.character(hit %||% ""))
-                            if (nzchar(hit_txt)) {
-                                resolved_chr <- hit_txt
-                                cache_env_set(short_chr_cache, cache_key, resolved_chr, max_size = 12000L)
-                                return(resolved_chr)
-                            }
+            rep_info <- tryCatch(parse_assembly_report_file(rp), error = function(e) NULL)
+            rep_map <- if (is.list(rep_info)) rep_info$chr_map else NULL
+            if (is.list(rep_map) && length(rep_map) > 0) {
+                lookup_keys <- unique(c(
+                    tolower(trimws(chr_id)),
+                    tolower(trimws(sub("\\.\\d+$", "", chr_id))),
+                    normalize_chr_id(chr_id)
+                ))
+                for (kk in lookup_keys) {
+                    if (!nzchar(kk)) next
+                    hit <- rep_map[[kk]]
+                    if (!is.null(hit)) {
+                        hit_txt <- trimws(as.character(hit %||% ""))
+                        if (nzchar(hit_txt)) {
+                            resolved_chr <- hit_txt
+                            cache_env_set(short_chr_cache, cache_key, resolved_chr, max_size = 12000L)
+                            return(resolved_chr)
                         }
                     }
                 }
@@ -5514,14 +5558,20 @@ get_short_chromosome_name <- function(chr_id, annotation_file_path, use_report_m
         return(resolved_chr)
     }
 
-    # Simple regex fallback if mapping not found, but it has NC_ format
-    if (grepl("^NC_0+(\\d+)\\.\\d+$", chr_id)) {
-        num <- sub("^NC_0+(\\d+)\\.\\d+$", "\\1", chr_id)
-        resolved_chr <- paste("Chr", num)
+    # For tabix-indexed GFFs whose region lines appear beyond the first 2,000 lines,
+    # query the targeted chromosome's region declaration at position 1.
+    tabix_hit <- lookup_tabix_chromosome_label(annotation_file_path, chr_id)
+    if (!is.null(tabix_hit) && nzchar(tabix_hit)) {
+        name_map[[chr_id]] <- tabix_hit
+        if (nzchar(chr_map_key)) {
+            assign(chr_map_key, name_map, envir = .gff_chr_name_map_cache)
+        }
+        resolved_chr <- tabix_hit
         cache_env_set(short_chr_cache, cache_key, resolved_chr, max_size = 12000L)
         return(resolved_chr)
     }
 
+    # Keep the full accession when no annotated chromosome name is available.
     cache_env_set(short_chr_cache, cache_key, resolved_chr, max_size = 12000L)
     return(resolved_chr)
 }
