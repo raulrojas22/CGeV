@@ -11736,6 +11736,8 @@
             stamp = ""
         ))
 
+        last_pip_reset_sig <- make_state_cell(list(ids = character(0), ref_id = "", span = "", order = ""))
+
         observeEvent(
             list(
                 pipRepresentativePlotIdsOrthologous(),
@@ -11744,6 +11746,29 @@
                 input$ortho_pip_track_order
             ),
             {
+                ids_now <- as.character(pipRepresentativePlotIdsOrthologous() %||% character(0))
+                raw_ref <- trimws(as.character(input$ortho_pip_reference_track %||% ""))
+                prev_sig <- last_pip_reset_sig()
+                if (length(ids_now) > 0L && !nzchar(raw_ref) && nzchar(as.character(prev_sig$ref_id %||% ""))) {
+                    return(invisible(NULL))
+                }
+                eff_ref <- if (nzchar(raw_ref) && raw_ref %in% ids_now) {
+                    raw_ref
+                } else if (length(ids_now) > 0L) {
+                    ids_now[[1L]]
+                } else {
+                    ""
+                }
+                sig_now <- list(
+                    ids = ids_now,
+                    ref_id = eff_ref,
+                    span = trimws(as.character(input$ortho_pip_span %||% "gene")),
+                    order = trimws(as.character(input$ortho_pip_track_order %||% "load"))
+                )
+                if (identical(sig_now, prev_sig)) {
+                    return(invisible(NULL))
+                }
+                last_pip_reset_sig(sig_now)
                 if (isTRUE(pipLocalAlignmentRunningOrthologous())) {
                     shinyjs::enable("ortho_pip_run_alignments")
                     set_popup_loading(FALSE, context = "LASTZ Blocks")
@@ -11752,7 +11777,7 @@
                 current_ref <- trimws(as.character(pipReferencePlotIdOrthologous() %||% ""))
                 pipReferenceAssessmentOrthologous(list(
                     status = "pending",
-                    basis = if (nzchar(trimws(as.character(input$ortho_pip_reference_track %||% "")))) "manual" else "default",
+                    basis = if (nzchar(raw_ref)) "manual" else "default",
                     reference_id = current_ref,
                     summary = "Run local alignments to evaluate the selected reference.",
                     detail = "Changing the reference changes the coordinate projection. The app evaluates only the selected reference against the visible organisms.",
@@ -12219,6 +12244,8 @@
             stamp = ""
         ))
 
+        last_multipip_reset_sig <- make_state_cell(list(ids = character(0), ref_id = "", span = "", order = ""))
+
         observeEvent(
             list(
                 pipRepresentativePlotIdsOrthologous(),
@@ -12227,6 +12254,29 @@
                 input$ortho_multipip_track_order
             ),
             {
+                ids_now <- as.character(pipRepresentativePlotIdsOrthologous() %||% character(0))
+                raw_ref <- trimws(as.character(input$ortho_multipip_reference_track %||% ""))
+                prev_sig <- last_multipip_reset_sig()
+                if (length(ids_now) > 0L && !nzchar(raw_ref) && nzchar(as.character(prev_sig$ref_id %||% ""))) {
+                    return(invisible(NULL))
+                }
+                eff_ref <- if (nzchar(raw_ref) && raw_ref %in% ids_now) {
+                    raw_ref
+                } else if (length(ids_now) > 0L) {
+                    ids_now[[1L]]
+                } else {
+                    ""
+                }
+                sig_now <- list(
+                    ids = ids_now,
+                    ref_id = eff_ref,
+                    span = trimws(as.character(input$ortho_multipip_span %||% "gene")),
+                    order = trimws(as.character(input$ortho_multipip_track_order %||% "load"))
+                )
+                if (identical(sig_now, prev_sig)) {
+                    return(invisible(NULL))
+                }
+                last_multipip_reset_sig(sig_now)
                 if (isTRUE(multipipLocalAlignmentRunningOrthologous())) {
                     shinyjs::enable("ortho_multipip_run_alignments")
                     set_popup_loading(FALSE, context = "MultiPIP")
@@ -12235,7 +12285,7 @@
                 current_ref <- trimws(as.character(multipipReferencePlotIdOrthologous() %||% ""))
                 multipipReferenceAssessmentOrthologous(list(
                     status = "pending",
-                    basis = if (nzchar(trimws(as.character(input$ortho_multipip_reference_track %||% "")))) "manual" else "default",
+                    basis = if (nzchar(raw_ref)) "manual" else "default",
                     reference_id = current_ref,
                     summary = "Run local alignments to evaluate the selected reference.",
                     detail = "Changing the reference changes the coordinate system. The app evaluates only the selected reference against the visible organisms.",
@@ -28558,11 +28608,35 @@
     ), ignoreInit = FALSE)
     outputOptions(output, "ortho_aligned_footer", suspendWhenHidden = isTRUE(should_suspend_hidden_ortho_outputs()))
 
+	    output$ortho_pip_reference_chip_ui <- renderUI({
+	        ids <- as.character(pipRepresentativePlotIdsOrthologous() %||% character(0))
+	        assess <- pipReferenceAssessmentOrthologous() %||% list()
+	        selected_id <- trimws(as.character(pipReferencePlotIdOrthologous() %||% ""))
+	        if (length(ids) > 0L && (!nzchar(selected_id) || !selected_id %in% ids)) {
+	            selected_id <- ids[[1]]
+	        }
+	        status_txt <- trimws(as.character(assess$status %||% "pending"))
+	        is_evaluated <- identical(status_txt, "evaluated") && identical(trimws(as.character(assess$reference_id %||% "")), selected_id)
+	        is_unavailable <- identical(status_txt, "unavailable") && identical(trimws(as.character(assess$reference_id %||% "")), selected_id)
+	        chip_bg <- if (is_evaluated) "rgba(75, 160, 115, 0.10)" else if (is_unavailable) "rgba(196, 84, 80, 0.10)" else "rgba(224, 123, 57, 0.10)"
+	        chip_border <- if (is_evaluated) "#75B990" else if (is_unavailable) "#D29792" else "#D49B72"
+	        chip_txt <- if (is_evaluated) "#2F6F4C" else if (is_unavailable) "#8D3E3A" else "#8C4D1E"
+	        chip_label <- if (is_evaluated) "Evaluated" else if (is_unavailable) "Unavailable" else "Pending run"
+	        tags$span(
+	            class = "ortho-pip-reference-chip",
+	            style = paste0(
+	                "display:inline-flex; align-items:center; padding:3px 9px; border-radius:999px; font-size:11px; font-weight:700; ",
+	                "background:", chip_bg, "; border:1px solid ", chip_border, "; color:", chip_txt, ";"
+	            ),
+	            chip_label
+	        )
+	    })
+	    outputOptions(output, "ortho_pip_reference_chip_ui", suspendWhenHidden = FALSE)
+
 	    output$ortho_pip_reference_ui <- renderUI({
 	        ids <- as.character(pipRepresentativePlotIdsOrthologous() %||% character(0))
 	        titles_map <- tryCatch(titlesOrthologous(), error = function(e) list())
 	        org_map <- tryCatch(organismInfoOrthologous(), error = function(e) list())
-            assess <- pipReferenceAssessmentOrthologous() %||% list()
         strip_tx <- function(s) trimws(gsub("\\s*\\|\\s*Transcript:[^|]*", "", s))
         label_for_id <- function(pid) {
             org_txt <- trimws(as.character(((org_map[[pid]] %||% list())$name %||% "")[1] %||% ""))
@@ -28580,44 +28654,19 @@
                 pid
             }
         }
-	        selected_id <- trimws(as.character(pipReferencePlotIdOrthologous() %||% ""))
+	        selected_id <- trimws(as.character(isolate(pipReferencePlotIdOrthologous()) %||% ""))
 	        if (length(ids) > 0L && (!nzchar(selected_id) || !selected_id %in% ids)) {
 	            selected_id <- ids[[1]]
 	        }
         pip_ref_theme <- tolower(as.character(input$app_theme %||% "light"))
         if (!pip_ref_theme %in% c("light", "dark")) pip_ref_theme <- "light"
         is_dark_pip_ref <- identical(pip_ref_theme, "dark")
-        status_txt <- trimws(as.character(assess$status %||% "pending"))
-        is_evaluated <- identical(status_txt, "evaluated") && identical(trimws(as.character(assess$reference_id %||% "")), selected_id)
-        is_unavailable <- identical(status_txt, "unavailable") && identical(trimws(as.character(assess$reference_id %||% "")), selected_id)
-        chip_bg <- if (is_evaluated) "rgba(75, 160, 115, 0.10)" else if (is_unavailable) "rgba(196, 84, 80, 0.10)" else "rgba(224, 123, 57, 0.10)"
-        chip_border <- if (is_evaluated) "#75B990" else if (is_unavailable) "#D29792" else "#D49B72"
-        chip_txt <- if (is_evaluated) "#2F6F4C" else if (is_unavailable) "#8D3E3A" else "#8C4D1E"
-        chip_label <- if (is_evaluated) "Evaluated" else if (is_unavailable) "Unavailable" else "Pending run"
-        detail_txt <- trimws(as.character(
-            if (is_evaluated || is_unavailable) {
-                assess$detail %||% assess$summary %||% ""
-            } else {
-                if (length(ids) > 0L) {
-                    "Reference-centered view: run the selected reference once to measure support across the visible organisms."
-                } else {
-                    "Load cross-species comparison tracks first, then choose a reference and run local alignments."
-                }
-            }
-        ))
         div(
             class = "ortho-aligned-control ortho-aligned-control--select",
             div(
                 class = "ortho-pip-reference-label",
                 tags$span("Reference track:", class = "ortho-aligned-control-label"),
-                tags$span(
-                    class = "ortho-pip-reference-chip",
-                    style = paste0(
-                        "display:inline-flex; align-items:center; padding:3px 9px; border-radius:999px; font-size:11px; font-weight:700; ",
-                        "background:", chip_bg, "; border:1px solid ", chip_border, "; color:", chip_txt, ";"
-                    ),
-                    chip_label
-                )
+                uiOutput("ortho_pip_reference_chip_ui", inline = TRUE)
             ),
             if (length(ids) > 0L) {
                 shiny::selectInput(
@@ -29638,11 +29687,35 @@
     ), ignoreInit = FALSE)
     outputOptions(output, "ortho_pip_footer", suspendWhenHidden = isTRUE(should_suspend_hidden_ortho_outputs()))
 
+    output$ortho_multipip_reference_chip_ui <- renderUI({
+        ids <- as.character(pipRepresentativePlotIdsOrthologous() %||% character(0))
+        assess <- multipipReferenceAssessmentOrthologous() %||% list()
+        selected_id <- trimws(as.character(multipipReferencePlotIdOrthologous() %||% ""))
+        if (length(ids) > 0L && (!nzchar(selected_id) || !selected_id %in% ids)) {
+            selected_id <- ids[[1]]
+        }
+        status_txt <- trimws(as.character(assess$status %||% "pending"))
+        is_evaluated <- identical(status_txt, "evaluated") && identical(trimws(as.character(assess$reference_id %||% "")), selected_id)
+        is_unavailable <- identical(status_txt, "unavailable") && identical(trimws(as.character(assess$reference_id %||% "")), selected_id)
+        chip_bg <- if (is_evaluated) "rgba(76, 150, 96, 0.12)" else if (is_unavailable) "rgba(196, 84, 80, 0.10)" else "rgba(196, 133, 68, 0.12)"
+        chip_border <- if (is_evaluated) "#6EA776" else if (is_unavailable) "#D29792" else "#C18A54"
+        chip_txt <- if (is_evaluated) "#3C6A43" else if (is_unavailable) "#8D3E3A" else "#8B5B2C"
+        chip_label <- if (is_evaluated) "Evaluated" else if (is_unavailable) "Unavailable" else "Pending run"
+        tags$span(
+            class = "ortho-pip-reference-chip",
+            style = paste0(
+                "display:inline-flex; align-items:center; padding:3px 9px; border-radius:999px; font-size:11px; font-weight:700; ",
+                "background:", chip_bg, "; border:1px solid ", chip_border, "; color:", chip_txt, ";"
+            ),
+            chip_label
+        )
+    })
+    outputOptions(output, "ortho_multipip_reference_chip_ui", suspendWhenHidden = FALSE)
+
     output$ortho_multipip_reference_ui <- renderUI({
         ids <- as.character(pipRepresentativePlotIdsOrthologous() %||% character(0))
         titles_map <- tryCatch(titlesOrthologous(), error = function(e) list())
         org_map <- tryCatch(organismInfoOrthologous(), error = function(e) list())
-        assess <- multipipReferenceAssessmentOrthologous() %||% list()
         strip_tx <- function(s) trimws(gsub("\\s*\\|\\s*Transcript:[^|]*", "", s))
         label_for_id <- function(pid) {
             org_txt <- trimws(as.character(((org_map[[pid]] %||% list())$name %||% "")[1] %||% ""))
@@ -29660,33 +29733,19 @@
                 pid
             }
         }
-        selected_id <- trimws(as.character(multipipReferencePlotIdOrthologous() %||% ""))
+        selected_id <- trimws(as.character(isolate(multipipReferencePlotIdOrthologous()) %||% ""))
         if (length(ids) > 0L && (!nzchar(selected_id) || !selected_id %in% ids)) {
             selected_id <- ids[[1]]
         }
         multipip_ref_theme <- tolower(as.character(input$app_theme %||% "light"))
         if (!multipip_ref_theme %in% c("light", "dark")) multipip_ref_theme <- "light"
         is_dark_multipip_ref <- identical(multipip_ref_theme, "dark")
-        status_txt <- trimws(as.character(assess$status %||% "pending"))
-        is_evaluated <- identical(status_txt, "evaluated") && identical(trimws(as.character(assess$reference_id %||% "")), selected_id)
-        is_unavailable <- identical(status_txt, "unavailable") && identical(trimws(as.character(assess$reference_id %||% "")), selected_id)
-        chip_bg <- if (is_evaluated) "rgba(76, 150, 96, 0.12)" else if (is_unavailable) "rgba(196, 84, 80, 0.10)" else "rgba(196, 133, 68, 0.12)"
-        chip_border <- if (is_evaluated) "#6EA776" else if (is_unavailable) "#D29792" else "#C18A54"
-        chip_txt <- if (is_evaluated) "#3C6A43" else if (is_unavailable) "#8D3E3A" else "#8B5B2C"
-        chip_label <- if (is_evaluated) "Evaluated" else if (is_unavailable) "Unavailable" else "Pending run"
         div(
             class = "ortho-aligned-control ortho-aligned-control--select",
             div(
                 class = "ortho-pip-reference-label",
                 tags$span("Reference track:", class = "ortho-aligned-control-label"),
-                tags$span(
-                    class = "ortho-pip-reference-chip",
-                    style = paste0(
-                        "display:inline-flex; align-items:center; padding:3px 9px; border-radius:999px; font-size:11px; font-weight:700; ",
-                        "background:", chip_bg, "; border:1px solid ", chip_border, "; color:", chip_txt, ";"
-                    ),
-                    chip_label
-                )
+                uiOutput("ortho_multipip_reference_chip_ui", inline = TRUE)
             ),
             if (length(ids) > 0L) {
                 shiny::selectInput(
