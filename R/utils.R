@@ -6017,7 +6017,7 @@ lastz_disk_cache_get <- function(cache_key,
         return(NULL)
     }
     if (isTRUE(touch)) try(suppressWarnings(Sys.setFileTime(path, Sys.time())), silent = TRUE)
-    payload$result
+    rebind_lastz_alignment_result(payload$result, reference_ctx = reference_ctx, query_ctx = query_ctx)
 }
 
 lastz_disk_cache_set <- function(cache_key,
@@ -7223,6 +7223,136 @@ run_cached_canonical_lastz <- function(cache_key,
         base_dir = base_dir
     )
     result
+}
+
+rebind_lastz_alignment_result <- function(result, reference_ctx = NULL, query_ctx = NULL) {
+    if (!is.list(result)) {
+        return(result)
+    }
+    ref_pid <- trimws(as.character((reference_ctx %||% list())$plot_id %||% ""))
+    qry_pid <- trimws(as.character((query_ctx %||% list())$plot_id %||% ""))
+    if (is.data.frame(result$blocks) && nrow(result$blocks) > 0L) {
+        if (nzchar(ref_pid) && "ref_plot_id" %in% names(result$blocks)) {
+            result$blocks$ref_plot_id <- rep(ref_pid, nrow(result$blocks))
+        }
+        if (nzchar(qry_pid) && "query_plot_id" %in% names(result$blocks)) {
+            result$blocks$query_plot_id <- rep(qry_pid, nrow(result$blocks))
+        }
+    }
+    if (is.data.frame(result$segments) && nrow(result$segments) > 0L) {
+        if (nzchar(ref_pid) && "ref_plot_id" %in% names(result$segments)) {
+            result$segments$ref_plot_id <- rep(ref_pid, nrow(result$segments))
+        }
+        if (nzchar(qry_pid) && "query_plot_id" %in% names(result$segments)) {
+            result$segments$query_plot_id <- rep(qry_pid, nrow(result$segments))
+        }
+    }
+    if (is.list(result$job)) {
+        if (is.list(reference_ctx)) result$job$reference <- reference_ctx
+        if (is.list(query_ctx)) result$job$query <- query_ctx
+    }
+    result
+}
+
+# Load existing LASTZ/sequence implementations once per worker process without
+# serializing lib_env or Shiny session closures across the future boundary.
+lastz_canonical_future_worker <- function(cache_key,
+                                          reference_ctx,
+                                          query_ctx,
+                                          engine = "lastz",
+                                          extra_args = character(0),
+                                          base_dir = ".",
+                                          app_dir = ".",
+                                          include_query_seq_debug = FALSE,
+                                          empty_fields = c("blocks", "segments")) {
+    app_root <- if (is.null(app_dir) || !nzchar(trimws(as.character(app_dir)))) "." else trimws(as.character(app_dir))
+    same_cwd <- identical(app_root, ".") || identical(
+        normalizePath(app_root, winslash = "/", mustWork = FALSE),
+        normalizePath(getwd(), winslash = "/", mustWork = FALSE)
+    )
+    utils_path <- if (same_cwd) file.path("R", "utils.R") else file.path(app_root, "R", "utils.R")
+    compiled_path <- if (same_cwd) file.path("R", "compiled_runtime.R") else file.path(app_root, "R", "compiled_runtime.R")
+    utils_identity <- normalizePath(utils_path, winslash = "/", mustWork = FALSE)
+    cache_slot <- ".cgv_lastz_worker_runtime_v1"
+    runtime <- get0(cache_slot, envir = globalenv(), inherits = FALSE)
+    if (!is.list(runtime) || !identical(runtime$utils_identity, utils_identity) || !is.environment(runtime$env)) {
+        worker_env <- new.env(parent = globalenv())
+        if (same_cwd && file.exists(compiled_path)) {
+            sys.source(compiled_path, envir = worker_env)
+            worker_env$cgv_source_runtime(utils_path, envir = worker_env)
+        } else {
+            sys.source(utils_path, envir = worker_env)
+        }
+        runtime <- list(utils_identity = utils_identity, env = worker_env)
+        assign(cache_slot, runtime, envir = globalenv())
+    }
+    worker_env <- runtime$env
+
+    qry_seq_result <- NULL
+    if (isTRUE(include_query_seq_debug)) {
+        qry_seq_result <- tryCatch({
+            seq_txt <- worker_env$extract_locus_window_sequence(query_ctx)
+            list(ok = TRUE, len = nchar(seq_txt), preview = substr(seq_txt, 1, 50))
+        }, error = function(e) {
+            list(ok = FALSE, error = conditionMessage(e))
+        })
+    }
+
+    result <- tryCatch(
+        worker_env$run_cached_canonical_lastz(
+            cache_key = cache_key,
+            reference_ctx = reference_ctx,
+            query_ctx = query_ctx,
+            engine = engine,
+            extra_args = extra_args,
+            base_dir = base_dir
+        ),
+        error = function(e) {
+            err_out <- list(status = "engine_error", stderr = conditionMessage(e))
+            for (field in as.character(empty_fields)) {
+                err_out[[field]] <- data.frame(stringsAsFactors = FALSE)
+            }
+            err_out
+        }
+    )
+
+    if (is.null(qry_seq_result)) {
+        status_txt <- if (is.list(result) && !is.null(result$status)) trimws(as.character(result$status)) else ""
+        qry_len <- if (is.list(result) && !is.null(result$query_width)) suppressWarnings(as.integer(result$query_width)) else 0L
+        if (length(qry_len) == 0L || is.na(qry_len)) qry_len <- 0L
+        qry_seq_result <- list(ok = identical(status_txt, "ok"), len = qry_len)
+    }
+
+    list(
+        run = result,
+        query_seq_result = qry_seq_result
+    )
+}
+environment(lastz_canonical_future_worker) <- baseenv()
+
+lastz_canonical_future_globals <- function(cache_key,
+                                           reference_ctx,
+                                           query_ctx,
+                                           engine = "lastz",
+                                           extra_args = character(0),
+                                           base_dir = ".",
+                                           app_dir = Sys.getenv("APP_DIR", unset = "."),
+                                           include_query_seq_debug = FALSE,
+                                           empty_fields = c("blocks", "segments")) {
+    app_root <- trimws(as.character(app_dir %||% "."))
+    if (!nzchar(app_root)) app_root <- "."
+    list(
+        lastz_canonical_future_worker = lastz_canonical_future_worker,
+        cache_key = as.character(cache_key %||% ""),
+        reference_ctx = reference_ctx,
+        query_ctx = query_ctx,
+        engine = as.character(engine %||% "lastz"),
+        extra_args = as.character(extra_args %||% character(0)),
+        base_dir = as.character(base_dir %||% "."),
+        app_dir = app_root,
+        include_query_seq_debug = isTRUE(include_query_seq_debug),
+        empty_fields = as.character(empty_fields %||% c("blocks", "segments"))
+    )
 }
 
 # --- 4. FASTA Y SECUENCIAS ---

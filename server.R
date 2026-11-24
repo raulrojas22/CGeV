@@ -249,7 +249,6 @@
         path_mtime <- if (!is.null(path_info) && nrow(path_info) > 0L) as.character(as.numeric(path_info$mtime[[1L]] %||% NA_real_)) else ""
         c(
             prefix,
-            as.character(ctx$plot_id %||% ""),
             as.character(ctx$organism_name %||% ""),
             path_norm,
             path_size,
@@ -268,7 +267,7 @@
                                           bin_info = NULL,
                                           extra_args = character(0)) {
         parts <- c(
-            "lastz-align-v2",
+            "lastz-align-v3",
             as.character(mode %||% "lastz"),
             as.character(format_name %||% ""),
             lastz_binary_fingerprint(bin_info),
@@ -277,14 +276,16 @@
             lastz_ctx_cache_parts(query_ctx, "qry")
         )
         if (requireNamespace("digest", quietly = TRUE)) {
-            return(paste0("lastz-align-v2-", digest::digest(parts, algo = "sha256")))
+            return(paste0("lastz-align-v3-", digest::digest(parts, algo = "sha256")))
         }
-        stable_short_cache_key("lastz-align-v2", parts)
+        stable_short_cache_key("lastz-align-v3", parts)
     }
 
     get_lastz_alignment_cached_result <- function(cache_key, reference_ctx = NULL, query_ctx = NULL) {
         cached <- cache_env_get(lastzAlignmentResultCache, cache_key, default = NULL)
-        if (!is.null(cached)) return(cached)
+        if (!is.null(cached)) {
+            return(rebind_lastz_alignment_result(cached, reference_ctx = reference_ctx, query_ctx = query_ctx))
+        }
         cached <- tryCatch(
             lastz_disk_cache_get(cache_key, reference_ctx = reference_ctx, query_ctx = query_ctx),
             error = function(e) NULL
@@ -297,6 +298,7 @@
                 max_size = read_lastz_cache_max_entries(),
                 max_bytes = read_lastz_cache_max_bytes()
             )
+            cached <- rebind_lastz_alignment_result(cached, reference_ctx = reference_ctx, query_ctx = query_ctx)
         }
         cached
     }
@@ -344,23 +346,32 @@
             if (is.list(cached)) {
                 return(promises::promise_resolve(list(qid = qid, cache_key = cache_key, cache_hit = TRUE, run = cached)))
             }
-            lastz_future_promise({
-                result <- tryCatch(
-                    run_cached_canonical_lastz(
-                        cache_key = cache_key,
-                        reference_ctx = reference_ctx,
-                        query_ctx = query_ctx,
-                        engine = "lastz"
-                    ),
-                    error = function(e) list(
-                        status = "engine_error",
-                        stderr = conditionMessage(e),
-                        blocks = data.frame(stringsAsFactors = FALSE),
-                        segments = data.frame(stringsAsFactors = FALSE)
-                    )
-                )
-                list(qid = qid, cache_key = cache_key, cache_hit = FALSE, run = result)
-            }, seed = FALSE)
+            force(qid); force(cache_key)
+            lastz_future_promise(
+                lastz_canonical_future_worker(
+                    cache_key = cache_key,
+                    reference_ctx = reference_ctx,
+                    query_ctx = query_ctx,
+                    engine = engine,
+                    extra_args = extra_args,
+                    base_dir = base_dir,
+                    app_dir = app_dir,
+                    include_query_seq_debug = include_query_seq_debug,
+                    empty_fields = empty_fields
+                ),
+                envir = baseenv(),
+                globals = lastz_canonical_future_globals(
+                    cache_key = cache_key,
+                    reference_ctx = reference_ctx,
+                    query_ctx = query_ctx,
+                    engine = "lastz",
+                    empty_fields = c("blocks", "segments")
+                ),
+                packages = character(),
+                seed = FALSE
+            ) %...>% (function(worker_res) {
+                list(qid = qid, cache_key = cache_key, cache_hit = FALSE, run = worker_res$run)
+            })
         })
         names(jobs) <- query_ids
         promises::promise_all(.list = jobs) %...>% (session_guard(function(payloads) {
@@ -1201,7 +1212,7 @@
             tryCatch({
                 lastz_future_promise({
                     TRUE
-                }, seed = TRUE) %...>% (session_guard(function(ok) {
+                }, envir = baseenv(), globals = FALSE, packages = character(), seed = TRUE) %...>% (session_guard(function(ok) {
                     app_perf_mark(warm_perf, "ready", "STRING_PREWARM")
                     invisible(ok)
                 })) %...!% (session_guard(function(e) {
@@ -11938,32 +11949,41 @@
                     )))
                 }
                 app_perf_mark(NULL, sprintf("lastz_blocks_cache_miss pid=%s", as.character(pid)), "ORTHO_LASTZ")
+                force(pid); force(i); force(cache_key)
                 tryCatch(
-                    lastz_future_promise({
-                        qry_seq_result <- tryCatch({
-                            seq_txt <- extract_locus_window_sequence(qry_ctx)
-                            list(ok = TRUE, len = nchar(seq_txt), preview = substr(seq_txt, 1, 50))
-                        }, error = function(e) {
-                            list(ok = FALSE, error = e$message)
-                        })
-                        result <- tryCatch(
-                            run_cached_canonical_lastz(
-                                cache_key = cache_key,
-                                reference_ctx = ref_ctx_local,
-                                query_ctx = qry_ctx,
-                                engine = "lastz"
-                            ),
-                            error = function(e) list(status = "engine_error", stderr = conditionMessage(e), blocks = data.frame(stringsAsFactors = FALSE))
-                        )
+                    lastz_future_promise(
+                        lastz_canonical_future_worker(
+                            cache_key = cache_key,
+                            reference_ctx = reference_ctx,
+                            query_ctx = query_ctx,
+                            engine = engine,
+                            extra_args = extra_args,
+                            base_dir = base_dir,
+                            app_dir = app_dir,
+                            include_query_seq_debug = include_query_seq_debug,
+                            empty_fields = empty_fields
+                        ),
+                        envir = baseenv(),
+                        globals = lastz_canonical_future_globals(
+                            cache_key = cache_key,
+                            reference_ctx = ref_ctx_local,
+                            query_ctx = qry_ctx,
+                            engine = "lastz",
+                            include_query_seq_debug = isTRUE(app_debug_enabled()),
+                            empty_fields = c("blocks")
+                        ),
+                        packages = character(),
+                        seed = FALSE
+                    ) %...>% (function(worker_res) {
                         list(
                             pid = pid,
                             idx = i,
-                            query_seq_result = qry_seq_result,
-                            run = result,
+                            query_seq_result = worker_res$query_seq_result,
+                            run = worker_res$run,
                             cache_key = cache_key,
                             cache_hit = FALSE
                         )
-                    }, seed = FALSE),
+                    }),
                     error = function(e) {
                         promises::promise_resolve(list(
                             pid = pid,
@@ -12422,32 +12442,41 @@
                     )))
                 }
                 app_perf_mark(NULL, sprintf("multipip_cache_miss pid=%s", as.character(pid)), "ORTHO_LASTZ")
+                force(pid); force(i); force(cache_key)
                 tryCatch(
-                    lastz_future_promise({
-                        qry_seq_result <- tryCatch({
-                            seq_txt <- extract_locus_window_sequence(qry_ctx)
-                            list(ok = TRUE, len = nchar(seq_txt), preview = substr(seq_txt, 1, 50))
-                        }, error = function(e) {
-                            list(ok = FALSE, error = e$message)
-                        })
-                        result <- tryCatch(
-                            run_cached_canonical_lastz(
-                                cache_key = cache_key,
-                                reference_ctx = ref_ctx_local,
-                                query_ctx = qry_ctx,
-                                engine = "lastz"
-                            ),
-                            error = function(e) list(status = "engine_error", stderr = conditionMessage(e), segments = data.frame(stringsAsFactors = FALSE))
-                        )
+                    lastz_future_promise(
+                        lastz_canonical_future_worker(
+                            cache_key = cache_key,
+                            reference_ctx = reference_ctx,
+                            query_ctx = query_ctx,
+                            engine = engine,
+                            extra_args = extra_args,
+                            base_dir = base_dir,
+                            app_dir = app_dir,
+                            include_query_seq_debug = include_query_seq_debug,
+                            empty_fields = empty_fields
+                        ),
+                        envir = baseenv(),
+                        globals = lastz_canonical_future_globals(
+                            cache_key = cache_key,
+                            reference_ctx = ref_ctx_local,
+                            query_ctx = qry_ctx,
+                            engine = "lastz",
+                            include_query_seq_debug = isTRUE(app_debug_enabled()),
+                            empty_fields = c("segments")
+                        ),
+                        packages = character(),
+                        seed = FALSE
+                    ) %...>% (function(worker_res) {
                         list(
                             pid = pid,
                             idx = i,
-                            query_seq_result = qry_seq_result,
-                            run = result,
+                            query_seq_result = worker_res$query_seq_result,
+                            run = worker_res$run,
                             cache_key = cache_key,
                             cache_hit = FALSE
                         )
-                    }, seed = FALSE),
+                    }),
                     error = function(e) {
                         promises::promise_resolve(list(
                             pid = pid,
@@ -22349,23 +22378,32 @@
             if (is.list(cached)) {
                 return(promises::promise_resolve(list(qid = qid, cache_key = cache_key, cache_hit = TRUE, run = cached)))
             }
-            lastz_future_promise({
-                result <- tryCatch(
-                    run_cached_canonical_lastz(
-                        cache_key = cache_key,
-                        reference_ctx = ref_ctx,
-                        query_ctx = qry_ctx,
-                        engine = "lastz"
-                    ),
-                    error = function(e) list(
-                        status = "engine_error",
-                        stderr = conditionMessage(e),
-                        blocks = data.frame(stringsAsFactors = FALSE),
-                        segments = data.frame(stringsAsFactors = FALSE)
-                    )
-                )
-                list(qid = qid, cache_key = cache_key, cache_hit = FALSE, run = result)
-            }, seed = FALSE)
+            force(qid); force(cache_key)
+            lastz_future_promise(
+                lastz_canonical_future_worker(
+                    cache_key = cache_key,
+                    reference_ctx = reference_ctx,
+                    query_ctx = query_ctx,
+                    engine = engine,
+                    extra_args = extra_args,
+                    base_dir = base_dir,
+                    app_dir = app_dir,
+                    include_query_seq_debug = include_query_seq_debug,
+                    empty_fields = empty_fields
+                ),
+                envir = baseenv(),
+                globals = lastz_canonical_future_globals(
+                    cache_key = cache_key,
+                    reference_ctx = ref_ctx,
+                    query_ctx = qry_ctx,
+                    engine = "lastz",
+                    empty_fields = c("blocks", "segments")
+                ),
+                packages = character(),
+                seed = FALSE
+            ) %...>% (function(worker_res) {
+                list(qid = qid, cache_key = cache_key, cache_hit = FALSE, run = worker_res$run)
+            })
         })
         names(jobs) <- query_ids
         promises::promise_all(.list = jobs) %...>% (session_guard(function(payloads) {
