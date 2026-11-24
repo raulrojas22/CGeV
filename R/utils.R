@@ -7231,20 +7231,37 @@ rebind_lastz_alignment_result <- function(result, reference_ctx = NULL, query_ct
     }
     ref_pid <- trimws(as.character((reference_ctx %||% list())$plot_id %||% ""))
     qry_pid <- trimws(as.character((query_ctx %||% list())$plot_id %||% ""))
+    format_fasta_record_name <- function(prefix, pid, fallback) {
+        raw_name <- paste0(prefix, sanitize_cache_key(if (nzchar(pid)) pid else fallback))
+        record_txt <- trimws(gsub("[^A-Za-z0-9._:-]+", "_", as.character(raw_name %||% "sequence")))
+        if (!nzchar(record_txt)) "sequence" else record_txt
+    }
     if (is.data.frame(result$blocks) && nrow(result$blocks) > 0L) {
-        if (nzchar(ref_pid) && "ref_plot_id" %in% names(result$blocks)) {
-            result$blocks$ref_plot_id <- rep(ref_pid, nrow(result$blocks))
+        n_blocks <- nrow(result$blocks)
+        if (nzchar(ref_pid)) {
+            if ("ref_plot_id" %in% names(result$blocks)) {
+                result$blocks$ref_plot_id <- rep(ref_pid, n_blocks)
+            }
+            if ("name1" %in% names(result$blocks)) {
+                result$blocks$name1 <- rep(format_fasta_record_name("ref_", ref_pid, "reference"), n_blocks)
+            }
         }
-        if (nzchar(qry_pid) && "query_plot_id" %in% names(result$blocks)) {
-            result$blocks$query_plot_id <- rep(qry_pid, nrow(result$blocks))
+        if (nzchar(qry_pid)) {
+            if ("query_plot_id" %in% names(result$blocks)) {
+                result$blocks$query_plot_id <- rep(qry_pid, n_blocks)
+            }
+            if ("name2" %in% names(result$blocks)) {
+                result$blocks$name2 <- rep(format_fasta_record_name("qry_", qry_pid, "query"), n_blocks)
+            }
         }
     }
     if (is.data.frame(result$segments) && nrow(result$segments) > 0L) {
+        n_seg <- nrow(result$segments)
         if (nzchar(ref_pid) && "ref_plot_id" %in% names(result$segments)) {
-            result$segments$ref_plot_id <- rep(ref_pid, nrow(result$segments))
+            result$segments$ref_plot_id <- rep(ref_pid, n_seg)
         }
         if (nzchar(qry_pid) && "query_plot_id" %in% names(result$segments)) {
-            result$segments$query_plot_id <- rep(qry_pid, nrow(result$segments))
+            result$segments$query_plot_id <- rep(qry_pid, n_seg)
         }
     }
     if (is.list(result$job)) {
@@ -7252,6 +7269,46 @@ rebind_lastz_alignment_result <- function(result, reference_ctx = NULL, query_ct
         if (is.list(query_ctx)) result$job$query <- query_ctx
     }
     result
+}
+
+resolve_lastz_reset_transition <- function(prev_sig, ids_now, raw_ref = "", span = "gene", order = "load") {
+    ids_chr <- as.character(ids_now %||% character(0))
+    raw_ref_chr <- trimws(as.character(raw_ref %||% ""))
+    prev_ref_chr <- trimws(as.character((prev_sig %||% list())$ref_id %||% ""))
+    eff_ref <- if (nzchar(raw_ref_chr) && raw_ref_chr %in% ids_chr) {
+        raw_ref_chr
+    } else if (!nzchar(raw_ref_chr) && nzchar(prev_ref_chr) && prev_ref_chr %in% ids_chr) {
+        prev_ref_chr
+    } else if (length(ids_chr) > 0L) {
+        ids_chr[[1L]]
+    } else {
+        ""
+    }
+    sig_now <- list(
+        ids = ids_chr,
+        ref_id = eff_ref,
+        span = trimws(as.character(span %||% "gene")),
+        order = trimws(as.character(order %||% "load"))
+    )
+    list(
+        should_reset = !identical(sig_now, prev_sig),
+        sig = sig_now,
+        eff_ref = eff_ref
+    )
+}
+
+resolve_lastz_aligned_reference_window <- function(ref_ctx, fallback_start = NA_integer_, fallback_end = NA_integer_) {
+    ctx_start <- suppressWarnings(as.integer((ref_ctx %||% list())$window_start %||% NA_integer_))
+    ctx_end <- suppressWarnings(as.integer((ref_ctx %||% list())$window_end %||% NA_integer_))
+    if (length(ctx_start) == 1L && length(ctx_end) == 1L && is.finite(ctx_start) && is.finite(ctx_end) && ctx_end >= ctx_start) {
+        return(list(start = ctx_start, end = ctx_end, bp = as.integer(ctx_end - ctx_start + 1L)))
+    }
+    fb_start <- suppressWarnings(as.integer(fallback_start %||% NA_integer_))
+    fb_end <- suppressWarnings(as.integer(fallback_end %||% NA_integer_))
+    if (length(fb_start) == 1L && length(fb_end) == 1L && is.finite(fb_start) && is.finite(fb_end) && fb_end >= fb_start) {
+        return(list(start = fb_start, end = fb_end, bp = as.integer(fb_end - fb_start + 1L)))
+    }
+    list(start = NA_integer_, end = NA_integer_, bp = NA_integer_)
 }
 
 # Load existing LASTZ/sequence implementations once per worker process without

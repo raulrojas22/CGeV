@@ -79,11 +79,18 @@ local({
         length(serialize(globals, NULL)) < 20000L
     )
 
-    # Verify rebind_lastz_alignment_result updates plot IDs on disk cache hits.
+    # Verify rebind_lastz_alignment_result updates plot IDs and FASTA names on disk cache hits.
     synth <- list(
         status = "ok",
         query_width = nchar(seq_b),
-        blocks = data.frame(ref_plot_id = "17", query_plot_id = "1", score = 100, stringsAsFactors = FALSE),
+        blocks = data.frame(
+            name1 = "ref_17",
+            name2 = "qry_1",
+            ref_plot_id = "17",
+            query_plot_id = "1",
+            score = 100,
+            stringsAsFactors = FALSE
+        ),
         segments = data.frame(ref_plot_id = "17", query_plot_id = "1", identity_pct = 98, stringsAsFactors = FALSE),
         job = list(reference = ref_ctx, query = qry_ctx)
     )
@@ -93,6 +100,8 @@ local({
     rebound <- e$lastz_disk_cache_get("lastz-align-v3-rebind", ref_ctx_2, qry_ctx_2, base_dir = tmp)
     stopifnot(
         is.list(rebound),
+        identical(rebound$blocks$name1, "ref_99"),
+        identical(rebound$blocks$name2, "qry_42"),
         identical(rebound$blocks$ref_plot_id, "99"),
         identical(rebound$blocks$query_plot_id, "42"),
         identical(rebound$segments$ref_plot_id, "99"),
@@ -152,6 +161,27 @@ local({
             nrow(remote$run$blocks) >= 1L,
             isTRUE(remote$query_seq_result$ok),
             identical(remote$query_seq_result$len, as.integer(nchar(seq_b)))
+        )
+        # Reordered species cache hit must match a fresh run byte-for-byte including name1/name2.
+        cached_reordered <- e$run_cached_canonical_lastz(
+            cache_key = "lastz-align-v3-test-key",
+            reference_ctx = ref_ctx_2,
+            query_ctx = qry_ctx_2,
+            engine = "lastz",
+            base_dir = tmp
+        )
+        fresh_reordered <- e$run_cached_canonical_lastz(
+            cache_key = "lastz-align-v3-test-key-reordered-fresh",
+            reference_ctx = ref_ctx_2,
+            query_ctx = qry_ctx_2,
+            engine = "lastz",
+            base_dir = tmp
+        )
+        stopifnot(
+            identical(cached_reordered$blocks, fresh_reordered$blocks),
+            identical(cached_reordered$segments, fresh_reordered$segments),
+            identical(unique(cached_reordered$blocks$name1), "ref_99"),
+            identical(unique(cached_reordered$blocks$name2), "qry_42")
         )
     }
 

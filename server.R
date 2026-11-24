@@ -11748,33 +11748,27 @@
             {
                 ids_now <- as.character(pipRepresentativePlotIdsOrthologous() %||% character(0))
                 raw_ref <- trimws(as.character(input$ortho_pip_reference_track %||% ""))
-                prev_sig <- last_pip_reset_sig()
-                if (length(ids_now) > 0L && !nzchar(raw_ref) && nzchar(as.character(prev_sig$ref_id %||% ""))) {
-                    return(invisible(NULL))
-                }
-                eff_ref <- if (nzchar(raw_ref) && raw_ref %in% ids_now) {
-                    raw_ref
-                } else if (length(ids_now) > 0L) {
-                    ids_now[[1L]]
-                } else {
-                    ""
-                }
-                sig_now <- list(
-                    ids = ids_now,
-                    ref_id = eff_ref,
-                    span = trimws(as.character(input$ortho_pip_span %||% "gene")),
-                    order = trimws(as.character(input$ortho_pip_track_order %||% "load"))
+                transition <- resolve_lastz_reset_transition(
+                    prev_sig = last_pip_reset_sig(),
+                    ids_now = ids_now,
+                    raw_ref = raw_ref,
+                    span = input$ortho_pip_span %||% "gene",
+                    order = input$ortho_pip_track_order %||% "load"
                 )
-                if (identical(sig_now, prev_sig)) {
+                if (!isTRUE(transition$should_reset)) {
                     return(invisible(NULL))
                 }
-                last_pip_reset_sig(sig_now)
+                last_pip_reset_sig(transition$sig)
                 if (isTRUE(pipLocalAlignmentRunningOrthologous())) {
                     shinyjs::enable("ortho_pip_run_alignments")
                     set_popup_loading(FALSE, context = "LASTZ Blocks")
                 }
                 setPipLocalAlignmentStateOrthologous(reset = TRUE)
-                current_ref <- trimws(as.character(pipReferencePlotIdOrthologous() %||% ""))
+                current_ref <- if (nzchar(transition$eff_ref)) {
+                    transition$eff_ref
+                } else {
+                    trimws(as.character(pipReferencePlotIdOrthologous() %||% ""))
+                }
                 pipReferenceAssessmentOrthologous(list(
                     status = "pending",
                     basis = if (nzchar(raw_ref)) "manual" else "default",
@@ -12256,33 +12250,27 @@
             {
                 ids_now <- as.character(pipRepresentativePlotIdsOrthologous() %||% character(0))
                 raw_ref <- trimws(as.character(input$ortho_multipip_reference_track %||% ""))
-                prev_sig <- last_multipip_reset_sig()
-                if (length(ids_now) > 0L && !nzchar(raw_ref) && nzchar(as.character(prev_sig$ref_id %||% ""))) {
-                    return(invisible(NULL))
-                }
-                eff_ref <- if (nzchar(raw_ref) && raw_ref %in% ids_now) {
-                    raw_ref
-                } else if (length(ids_now) > 0L) {
-                    ids_now[[1L]]
-                } else {
-                    ""
-                }
-                sig_now <- list(
-                    ids = ids_now,
-                    ref_id = eff_ref,
-                    span = trimws(as.character(input$ortho_multipip_span %||% "gene")),
-                    order = trimws(as.character(input$ortho_multipip_track_order %||% "load"))
+                transition <- resolve_lastz_reset_transition(
+                    prev_sig = last_multipip_reset_sig(),
+                    ids_now = ids_now,
+                    raw_ref = raw_ref,
+                    span = input$ortho_multipip_span %||% "gene",
+                    order = input$ortho_multipip_track_order %||% "load"
                 )
-                if (identical(sig_now, prev_sig)) {
+                if (!isTRUE(transition$should_reset)) {
                     return(invisible(NULL))
                 }
-                last_multipip_reset_sig(sig_now)
+                last_multipip_reset_sig(transition$sig)
                 if (isTRUE(multipipLocalAlignmentRunningOrthologous())) {
                     shinyjs::enable("ortho_multipip_run_alignments")
                     set_popup_loading(FALSE, context = "MultiPIP")
                 }
                 setMultipipLocalAlignmentStateOrthologous(reset = TRUE)
-                current_ref <- trimws(as.character(multipipReferencePlotIdOrthologous() %||% ""))
+                current_ref <- if (nzchar(transition$eff_ref)) {
+                    transition$eff_ref
+                } else {
+                    trimws(as.character(multipipReferencePlotIdOrthologous() %||% ""))
+                }
                 multipipReferenceAssessmentOrthologous(list(
                     status = "pending",
                     basis = if (nzchar(raw_ref)) "manual" else "default",
@@ -29632,24 +29620,23 @@
         span_label <- as.character(scene$span_label %||% "Gene + 10 kb")
         min_identity <- as.numeric(scene$min_identity %||% 70)
         min_length <- as.integer(scene$min_block_length %||% 100L)
-        ref_window_txt <- if (!is.null(ref_ctx)) {
+        aligned_ref_window <- resolve_lastz_aligned_reference_window(
+            ref_ctx,
+            fallback_start = scene$ref_window_start,
+            fallback_end = scene$ref_window_end
+        )
+        ref_window_txt <- if (!is.null(ref_ctx) && is.finite(aligned_ref_window$start) && is.finite(aligned_ref_window$end)) {
             paste0(
                 as.character(scene$ref_ctx$seqid %||% ref_ctx$seqid %||% ""),
                 ":",
-                format(as.integer(scene$ref_window_start %||% NA_integer_), big.mark = ","),
+                format(as.integer(aligned_ref_window$start), big.mark = ","),
                 "-",
-                format(as.integer(scene$ref_window_end %||% NA_integer_), big.mark = ",")
+                format(as.integer(aligned_ref_window$end), big.mark = ",")
             )
         } else {
             "N/A"
         }
-        ref_window_bp <- if (!is.null(ref_ctx)) {
-            start_i <- suppressWarnings(as.integer(scene$ref_window_start %||% ref_ctx$window_start %||% NA_integer_))
-            end_i <- suppressWarnings(as.integer(scene$ref_window_end %||% ref_ctx$window_end %||% NA_integer_))
-            if (is.finite(start_i) && is.finite(end_i) && end_i >= start_i) end_i - start_i + 1L else NA_integer_
-        } else {
-            NA_integer_
-        }
+        ref_window_bp <- aligned_ref_window$bp
         flank_bp <- parse_locus_window_flank_bp(input$ortho_pip_span %||% "gene", default_bp = 0L)
         scope_txt <- if (flank_bp <= 0L) "Gene body only (0 bp flanks)" else paste0("Gene + ", format(as.integer(flank_bp), big.mark = ","), " bp flanks")
         block_total <- as.integer(scene$raw_block_total %||% 0L)
