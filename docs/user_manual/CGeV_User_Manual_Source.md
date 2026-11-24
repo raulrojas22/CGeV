@@ -891,20 +891,20 @@ The **SVG ZIP** action exports the available analytics charts as a batch.
 
 ## 8.3 Gene Architecture
 
-The stacked bar displays CDS, UTR, and intronic base-pair composition.
+The stacked bar displays CDS, UTR, and intronic base pairs within the genomic span of the representative transcript.
 
 Use it to compare:
 
-- total gene size;
+- genomic span of the representative transcript;
 - coding proportion;
 - UTR contribution;
 - intronic contribution.
 
-Longer bars indicate larger genes. Similar total length can conceal different structural composition, so inspect the segments and tooltip values.
+Similar transcript spans can conceal different structural composition, so inspect the segments and tooltip values.
 
 ## 8.4 Exons / Introns
 
-This view compares exon and intron counts together with exonic and intronic base pairs.
+This view compares exon and intron counts together with exonic and intronic base pairs in the representative transcript.
 
 Use it to distinguish:
 
@@ -916,7 +916,7 @@ Feature count is annotation-dependent and should not be interpreted as regulator
 
 ## 8.5 Sequence
 
-The sequence chart shows A, T, C, and G percentages and reports GC percentage.
+The sequence chart shows A, T, C, and G percentages and reports GC percentage. It uses spliced exons when available. GC percentage is 100 times the count of G and C divided by the count of A, T, C, and G.
 
 Use it to compare broad nucleotide composition. N/A means the corresponding genome sequence could not be extracted; it does not represent zero content.
 

@@ -17,6 +17,7 @@ const {
   runtimeExecutableCandidates,
   shouldInstallRuntimeLocally
 } = require("./runtime-platform");
+const { allowPrunedFilesInCondaUnpack, quoteRelocatedRWrapperPaths } = require("./runtime-relocation");
 const { needsInitialStorageSelection, parseDesktopSettings } = require("./storage-settings");
 const { legacyUserDataPath } = require("./legacy-user-data");
 
@@ -51,9 +52,9 @@ let shinyStartPromise = null;
 let exportDownloadSession = null;
 let preparedRuntimeRoot = "";
 
-// Increment when the bundled conda runtime changes. A new revision replaces
+// Increment when the bundled conda runtime or its relocation changes. A new revision replaces
 // the user-local runtime on the next app launch.
-const RUNTIME_REVISION = "2026-07-09-relocatable-4";
+const RUNTIME_REVISION = "2026-11-24-relocatable-5";
 
 function isExecutable(filePath) {
   return isUsableExecutable(fs, filePath);
@@ -192,29 +193,6 @@ function isCurrentLocalRuntime(runtimeRoot) {
   }
 }
 
-function allowPrunedFilesInCondaUnpack(unpackPath) {
-  const source = fs.readFileSync(unpackPath, "utf8");
-  const target = source.replace(
-    /^(\s*)update_prefix\(new_path, new_prefix, placeholder, mode=mode\)$/gm,
-    "$1if os.path.exists(new_path):\n$1    update_prefix(new_path, new_prefix, placeholder, mode=mode)"
-  );
-  if (target === source) {
-    throw new Error("Unable to prepare conda-unpack for the pruned runtime.");
-  }
-  fs.writeFileSync(unpackPath, target);
-}
-
-function quoteRuntimePathsInRWrapper(wrapperPath) {
-  const source = fs.readFileSync(wrapperPath, "utf8");
-  const target = source.replace(/^(R_(?:HOME|SHARE|INCLUDE|DOC)_DIR)=(.+)$/gm, (_match, name, runtimePath) => {
-    return `${name}="${runtimePath.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-  });
-  if (target === source) {
-    throw new Error(`Unable to prepare R wrapper: ${wrapperPath}`);
-  }
-  fs.writeFileSync(wrapperPath, target);
-}
-
 async function prepareRuntime() {
   const explicit = process.env.CGV_DESKTOP_RUNTIME_ROOT;
   if (explicit) return explicit;
@@ -252,8 +230,7 @@ async function prepareRuntime() {
     }
     allowPrunedFilesInCondaUnpack(unpack);
     await runFile(python, [unpack]);
-    quoteRuntimePathsInRWrapper(path.join(targetRoot, "bin", "R"));
-    quoteRuntimePathsInRWrapper(path.join(targetRoot, "lib", "R", "bin", "R"));
+    quoteRelocatedRWrapperPaths(targetRoot);
     fs.writeFileSync(runtimeMarkerPath(targetRoot), JSON.stringify({
       revision: RUNTIME_REVISION,
       platform: platformKey(),

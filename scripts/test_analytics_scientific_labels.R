@@ -49,4 +49,19 @@ stopifnot(identical(
 ))
 stopifnot(identical(scatter$scatter_label_compact, "TP53\nDrosophila melanogaster"))
 
+# The gene envelope includes 67 bp outside HKT1;1's selected transcript.
+lengths <- data.frame(
+    Gene = c("HKT1;1", "control"),
+    Gene_Length_bp = c(2690L, 2650L),
+    Transcript_Length_bp = c(2623L, 2650L),
+    Exonic_bp = c(2006L, 2000L)
+)
+for (mode in c("homo", "ortho")) {
+    ascending <- domain$apply_analytics_order(lengths, mode, "intron_bp_asc")
+    descending <- domain$apply_analytics_order(lengths, mode, "intron_bp_desc")
+    stopifnot(identical(ascending$Gene, lengths$Gene),
+              identical(ascending$.intron_bp, c(617, 650)),
+              identical(descending$Gene, rev(lengths$Gene)))
+}
+
 cat("analytics-scientific-labels-ok\n")

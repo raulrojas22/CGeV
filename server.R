@@ -18363,17 +18363,7 @@
                     {
                         matched_annotation_name <- normalize_display_id(lookup$matched_gene_name %||% lookup$best_alias_used %||% lookup$display_gene_name %||% filter_text)
                         if (!nzchar(matched_annotation_name)) matched_annotation_name <- as.character(filter_text)
-                        query_label <- normalize_display_id(filter_text)
-                        alias_used_label <- normalize_display_id(lookup$best_alias_used %||% "")
-                        representative_name <- if (nzchar(alias_used_label) &&
-                            nzchar(query_label) &&
-                            nzchar(matched_annotation_name) &&
-                            !identical(tolower(query_label), tolower(matched_annotation_name))) {
-                            paste0(query_label, " -> ", matched_annotation_name)
-                        } else {
-                            normalize_display_id(lookup$display_gene_name %||% matched_annotation_name)
-                        }
-                        if (!nzchar(representative_name)) representative_name <- matched_annotation_name
+                        representative_name <- normalize_display_id(format_resolved_gene_label(lookup, filter_text))
                         signature_gene_key <- normalize_display_id(lookup$matched_gene_id %||% matched_annotation_name)
                         if (!nzchar(signature_gene_key)) signature_gene_key <- representative_name
 
@@ -19526,17 +19516,7 @@
                 isolate({
                     matched_annotation_name <- normalize_display_id(lookup$matched_gene_name %||% lookup$best_alias_used %||% lookup$display_gene_name %||% gene_name)
                     if (!nzchar(matched_annotation_name)) matched_annotation_name <- as.character(gene_name)
-                    query_label <- normalize_display_id(gene_name)
-                    alias_used_label <- normalize_display_id(lookup$best_alias_used %||% "")
-                    representative_name <- if (nzchar(alias_used_label) &&
-                        nzchar(query_label) &&
-                        nzchar(matched_annotation_name) &&
-                        !identical(tolower(query_label), tolower(matched_annotation_name))) {
-                        paste0(query_label, " -> ", matched_annotation_name)
-                    } else {
-                        normalize_display_id(lookup$display_gene_name %||% matched_annotation_name)
-                    }
-                    if (!nzchar(representative_name)) representative_name <- matched_annotation_name
+                    representative_name <- normalize_display_id(format_resolved_gene_label(lookup, gene_name))
                     signature_gene_key <- normalize_display_id(lookup$matched_gene_id %||% matched_annotation_name)
                     if (!nzchar(signature_gene_key)) signature_gene_key <- representative_name
                     split_t0 <- app_perf_now()
@@ -33828,7 +33808,7 @@
 
             df_prep <- df_base %>%
                 dplyr::mutate(
-                    Intron_bp = pmax(0L, as.integer(Gene_Length_bp) - as.integer(Exonic_bp)),
+                    Intron_bp = as.integer(.intron_bp),
                     UTR_bp    = pmax(0L, as.integer(Exonic_bp) - as.integer(CDS_bp)),
                     CDS_bp    = pmax(0L, as.integer(CDS_bp))
                 ) %>%
@@ -33869,7 +33849,7 @@
                 ggplot2::scale_y_continuous(labels = scales::label_number(scale_cut = scales::cut_short_scale())) +
                 ggplot2::labs(
                     title = "Gene Architecture",
-                    subtitle = "Base pair composition: CDS | UTR | Introns",
+                    subtitle = "CDS, UTRs and introns in the representative transcript",
                     x = NULL, y = "bp", fill = "Region"
                 ) +
                 analytics_gg_theme(dark = is_dark) +
@@ -33921,7 +33901,7 @@
             df_prep <- get_cached_analytics_prepared_df(df, mode = mode, order_mode = order_mode) %>%
                 dplyr::mutate(
                     Exonic_bp   = pmax(0L, as.integer(Exonic_bp)),
-                    Intronic_bp = pmax(0L, as.integer(Gene_Length_bp) - as.integer(Exonic_bp)),
+                    Intronic_bp = as.integer(.intron_bp),
                     Exons       = dplyr::coalesce(as.integer(Exons), 0L),
                     Introns     = dplyr::coalesce(as.integer(Introns), 0L),
                     Exonic_bp   = dplyr::coalesce(Exonic_bp, 0L),
@@ -34144,7 +34124,7 @@
                 ) +
                 ggplot2::labs(
                     title = "Nucleotide Composition",
-                    subtitle = "Percentage of each nucleotide in the gene sequence",
+                    subtitle = "Base percentages and GC content for the sequence counted",
                     x = NULL, y = "Percentage (%)", fill = "Base"
                 ) +
                 analytics_gg_theme(dark = is_dark) +

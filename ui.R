@@ -6515,7 +6515,7 @@ fluidPage(
                       div(
                         class = "analytics-chart-wrap",
                         analytics_chart_toolbar("homo_arch_chart", "homo_architecture.svg", "homo_arch_order", choices = analytics_arch_order_choices),
-                        chart_info_tip("<strong>Gene Architecture</strong><br/>Stacked bar showing the base-pair composition of each gene: CDS (coding), UTR, and introns.<div class='ci-axes'><b>Y-axis:</b> Gene entry<br/><b>X-axis:</b> Base pairs (bp)</div><div class='ci-tip'>Longer bars = larger genes. Compare CDS proportion across genes.</div>"),
+                        chart_info_tip("<strong>Gene Architecture</strong><br/>CDS, UTRs and introns in the representative transcript.<div class='ci-axes'><b>Y-axis:</b> Gene entry<br/><b>X-axis:</b> Base pairs (bp)</div><div class='ci-tip'>Longer bars indicate a longer genomic span of the representative transcript.</div>"),
                         shinycssloaders::withSpinner(
                           ggiraph::girafeOutput("homo_arch_chart", height = "auto", width = "100%"),
                           color = "#18BC9C", type = 6
@@ -6528,7 +6528,7 @@ fluidPage(
                       div(
                         class = "analytics-chart-wrap",
                         analytics_chart_toolbar("homo_exon_chart", "homo_exons_introns.svg", "homo_exon_order", choices = analytics_exon_order_choices),
-                        chart_info_tip("<strong>Exon &amp; Intron Comparison</strong><br/>Left panel: exon vs intron count. Right panel: exonic vs intronic base pairs.<div class='ci-axes'><b>Left Y-axis:</b> Count<br/><b>Right Y-axis:</b> Base pairs (bp)</div><div class='ci-tip'>Compare structural complexity &mdash; more introns often indicate regulatory complexity.</div>"),
+                        chart_info_tip("<strong>Exon &amp; Intron Comparison</strong><br/>Counts and lengths of exons and introns in the representative transcript.<div class='ci-axes'><b>Count panel:</b> Number of features<br/><b>Length panel:</b> Base pairs (bp)</div>"),
                         shinycssloaders::withSpinner(
                           ggiraph::girafeOutput("homo_exon_chart", height = "auto", width = "100%"),
                           color = "#18BC9C", type = 6
@@ -6541,7 +6541,7 @@ fluidPage(
                       div(
                         class = "analytics-chart-wrap",
                         analytics_chart_toolbar("homo_seq_chart", "homo_sequence_composition.svg", "homo_seq_order", choices = analytics_seq_order_choices),
-                        chart_info_tip("<strong>Nucleotide Composition</strong><br/>Percentage of each nucleotide (A, T, C, G) per gene. GC% annotated on the right.<div class='ci-axes'><b>Y-axis:</b> Gene entry<br/><b>X-axis:</b> Percentage (0&ndash;50%)</div><div class='ci-tip'>Higher GC% may indicate thermal stability or coding density.</div>"),
+                        chart_info_tip("<strong>Nucleotide Composition</strong><br/>The summary uses spliced exons when available. GC% is the proportion of G and C among the A, T, C and G bases counted.<div class='ci-axes'><b>Y-axis:</b> Gene entry<br/><b>X-axis:</b> Percentage (0&ndash;50%)</div>"),
                         shinycssloaders::withSpinner(
                           ggiraph::girafeOutput("homo_seq_chart", height = "auto", width = "100%"),
                           color = "#18BC9C", type = 6
@@ -6752,7 +6752,7 @@ fluidPage(
                       div(
                         class = "analytics-chart-wrap",
                         analytics_chart_toolbar("ortho_arch_chart", "ortho_architecture.svg", "ortho_arch_order", choices = analytics_arch_order_choices),
-                        chart_info_tip("<strong>Gene Architecture</strong><br/>Stacked bar showing the base-pair composition of each gene: CDS (coding), UTR, and introns.<div class='ci-axes'><b>Y-axis:</b> Organism<br/><b>X-axis:</b> Base pairs (bp)</div><div class='ci-tip'>Longer bars = larger genes. Compare CDS proportion across the compared gene models.</div>"),
+                        chart_info_tip("<strong>Gene Architecture</strong><br/>CDS, UTRs and introns in the representative transcript.<div class='ci-axes'><b>Y-axis:</b> Organism<br/><b>X-axis:</b> Base pairs (bp)</div><div class='ci-tip'>Longer bars indicate a longer genomic span of the representative transcript.</div>"),
                         shinycssloaders::withSpinner(
                           ggiraph::girafeOutput("ortho_arch_chart", height = "auto", width = "100%"),
                           color = "#18BC9C", type = 6
@@ -6765,7 +6765,7 @@ fluidPage(
                       div(
                         class = "analytics-chart-wrap",
                         analytics_chart_toolbar("ortho_exon_chart", "ortho_exons_introns.svg", "ortho_exon_order", choices = analytics_exon_order_choices),
-                        chart_info_tip("<strong>Exon &amp; Intron Comparison</strong><br/>Left panel: exon vs intron count. Right panel: exonic vs intronic base pairs.<div class='ci-axes'><b>Left Y-axis:</b> Count<br/><b>Right Y-axis:</b> Base pairs (bp)</div><div class='ci-tip'>Compare structural complexity &mdash; more introns often indicate regulatory complexity.</div>"),
+                        chart_info_tip("<strong>Exon &amp; Intron Comparison</strong><br/>Counts and lengths of exons and introns in the representative transcript.<div class='ci-axes'><b>Count panel:</b> Number of features<br/><b>Length panel:</b> Base pairs (bp)</div>"),
                         shinycssloaders::withSpinner(
                           ggiraph::girafeOutput("ortho_exon_chart", height = "auto", width = "100%"),
                           color = "#18BC9C", type = 6
@@ -6778,7 +6778,7 @@ fluidPage(
                       div(
                         class = "analytics-chart-wrap",
                         analytics_chart_toolbar("ortho_seq_chart", "ortho_sequence_composition.svg", "ortho_seq_order", choices = analytics_seq_order_choices),
-                        chart_info_tip("<strong>Nucleotide Composition</strong><br/>Percentage of each nucleotide (A, T, C, G) per gene. GC% annotated on the right.<div class='ci-axes'><b>Y-axis:</b> Organism<br/><b>X-axis:</b> Percentage (0&ndash;50%)</div><div class='ci-tip'>Higher GC% may indicate thermal stability or coding density.</div>"),
+                        chart_info_tip("<strong>Nucleotide Composition</strong><br/>The summary uses spliced exons when available. GC% is the proportion of G and C among the A, T, C and G bases counted.<div class='ci-axes'><b>Y-axis:</b> Organism<br/><b>X-axis:</b> Percentage (0&ndash;50%)</div>"),
                         shinycssloaders::withSpinner(
                           ggiraph::girafeOutput("ortho_seq_chart", height = "auto", width = "100%"),
                           color = "#18BC9C", type = 6

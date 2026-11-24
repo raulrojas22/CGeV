@@ -3113,6 +3113,32 @@ choose_lookup_display_gene_name <- function(res_obj, query_candidates = characte
     best
 }
 
+format_resolved_gene_label <- function(lookup, query) {
+    query <- normalize_lookup_alias(query)
+    matched_name <- normalize_lookup_alias(lookup$matched_gene_name)
+    matched_id <- normalize_lookup_alias(lookup$matched_gene_id)
+    if (!nzchar(matched_name)) matched_name <- matched_id
+    if (!nzchar(matched_name)) {
+        display_name <- normalize_lookup_alias(lookup$display_gene_name)
+        return(if (nzchar(display_name)) display_name else query)
+    }
+
+    query_key <- tolower(query)
+    matched_key <- tolower(matched_name)
+    if (!nzchar(query) || identical(query_key, matched_key)) return(matched_name)
+    if (identical(query_key, tolower(matched_id)) &&
+        identical(sub("^gene[:_-]", "", query_key), matched_key)) {
+        return(matched_name)
+    }
+
+    if (nzchar(normalize_lookup_alias(lookup$best_alias_used)) ||
+        query_key %in% collect_result_identity_tokens(lookup)) {
+        return(paste0(query, " -> ", matched_name))
+    }
+
+    matched_name
+}
+
 lookup_result_name_penalty <- function(res_obj) {
     nm <- tolower(trimws(as.character(res_obj$matched_gene_name %||% "")))
     if (!nzchar(nm)) {

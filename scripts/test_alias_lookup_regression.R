@@ -70,6 +70,19 @@ bridge_ok_meta <- attach_lookup_result_meta(
 assert_true(identical(bridge_ok_meta$best_alias_used, "LOC_TEST123"), "Lookup metadata did not preserve the chosen alias.")
 assert_true(identical(bridge_ok_meta$display_gene_name, "HKT1;5"), "Lookup metadata should expose the user-facing display gene name.")
 
+# A direct GFF synonym has no external bridge. Use the same label for both searches.
+direct_hit <- list(
+  matched_gene_name = "LOC_TEST123",
+  matched_gene_id = "gene-LOC_TEST123",
+  data = data.frame(V9 = "ID=gene-LOC_TEST123;Name=LOC_TEST123;gene_synonym=SKC1,HKT1%3B5")
+)
+stopifnot(
+  identical(format_resolved_gene_label(direct_hit, "HKT1;5"), "HKT1;5 -> LOC_TEST123"),
+  identical(format_resolved_gene_label(direct_hit, "loc_test123"), "LOC_TEST123"),
+  identical(format_resolved_gene_label(direct_hit, "gene-LOC_TEST123"), "LOC_TEST123"),
+  identical(format_resolved_gene_label(direct_hit, "unrelated"), "LOC_TEST123")
+)
+
 local_exact_display <- attach_lookup_result_meta(
   list(data = data.frame(V1 = "chr1", stringsAsFactors = FALSE), matched_gene_id = "gene-HKT2", matched_gene_name = "HKT2;1"),
   query_candidates = c("hkt2;1"),
