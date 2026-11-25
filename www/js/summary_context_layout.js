@@ -5,6 +5,7 @@
 
   var rafId = null;
   var observer = null;
+  var contextSizeObserver = null;
   var observedTargets = [];
 
   function isVisible(el) {
@@ -117,6 +118,9 @@
     observer = new MutationObserver(function () {
       scheduleUpdate();
     });
+    if (typeof ResizeObserver === 'function') {
+      contextSizeObserver = new ResizeObserver(scheduleUpdate);
+    }
 
     observedTargets.forEach(function (target) {
       try {
@@ -125,6 +129,9 @@
           subtree: true
         });
       } catch (err) {}
+      if (contextSizeObserver && target.classList.contains('summary-context-section')) {
+        contextSizeObserver.observe(target);
+      }
     });
   }
 
@@ -156,6 +163,10 @@
 
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) {
+      if (contextSizeObserver) {
+        contextSizeObserver.disconnect();
+        contextSizeObserver = null;
+      }
       if (observer) {
         observer.disconnect();
         observer = null;

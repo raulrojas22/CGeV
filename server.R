@@ -21159,9 +21159,9 @@
                 class = "card-header",
                 style = sprintf("background-color:%s; color:%s; padding:7px 15px;", bg_col, fg_col),
                 div(
-                    style = "display:flex; align-items:center; justify-content:space-between; width:100%; gap:10px;",
+                    class = "plot-card-header-row",
                     div(
-                        style = "display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:nowrap; overflow:hidden;",
+                        class = "plot-card-identity plot-card-identity-compact",
                         tags$img(src = org_icon, alt = "",
                             style = "width:13px; height:13px; border-radius:50%; object-fit:contain; flex:0 0 13px; background:#f0f4f3;"),
                         span(style = "font-style:italic; font-weight:600; font-size:10.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
@@ -21176,7 +21176,7 @@
                         badge_ui
                     ),
                     div(
-                        style = "display:flex; align-items:center; gap:8px; flex:0 0 auto;",
+                        class = "plot-card-actions",
                         tags$button(class = "btn btn-sm btn-export-svg", title = "Export plot as SVG",
                             style = "padding:2px 8px; font-size:11px;",
                             onclick = sprintf("exportSVG('plot_homo_%s-plot', '%s_transcript.svg')", id_chr, gsub("[^A-Za-z0-9_-]", "_", tx_title)),
@@ -21203,12 +21203,12 @@
                     class = "card-header",
                     style = "background-color:#E7E7E8; color:black; padding:10px 15px;",
                     div(
-                        style = "display:flex; align-items:center; justify-content:space-between; width:100%; gap:10px; min-height:30px;",
+                        class = "plot-card-header-row plot-card-header-row-full",
                         div(
-                            style = "display:flex; align-items:center; gap:8px; min-width:0; flex:1 1 auto; overflow:hidden;",
+                            class = "plot-card-identity",
                             div(
                                 style = "min-width:0; flex:0 1 auto; display:flex; flex-direction:column; justify-content:center; gap:1px; line-height:1.05; overflow:hidden;",
-                                span(style = "display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:nowrap; overflow:hidden;",
+                                span(class = "plot-card-identity-name",
                                     tags$img(src = org_icon,
                                         alt = if (nzchar(org_name)) org_name else "Organism",
                                         style = "width:20px; height:20px; border-radius:50%; object-fit:contain; flex:0 0 20px; background:#f0f4f3;"),
@@ -21227,7 +21227,7 @@
                             chr_map_ui
                         ),
                         div(
-                            style = "display:flex; align-items:center; gap:8px; flex:0 0 auto;",
+                            class = "plot-card-actions",
                             db_links_ui,
                             tags$button(class = "btn btn-sm btn-export-svg", title = "Export plot as SVG",
                                 onclick = sprintf("exportSVG('plot_homo_%s-plot', '%s_gene_structure.svg')", id_chr, gsub("[^A-Za-z0-9_-]", "_", gene_label)),
@@ -21243,9 +21243,8 @@
 	                    class = "card-body plot-card-body",
 	                    style = "overflow:hidden; padding:0px; width:100%; flex:1 1 auto; min-height:0; display:flex; flex-direction:column;",
 	                    div(class = "plot-card-main",
-                        style = "position:relative; flex:1 1 auto; min-height:0; width:100%; display:flex; align-items:center; justify-content:flex-start; overflow-x:auto; overflow-y:hidden;",
                         div(id = div_id,
-                            style = "position:relative; height:100%; width:100%; min-width:1050px; flex:0 0 auto;",
+                            class = "plot-card-drawing",
                             plotUIHomologous(paste0("plot_homo_", id_chr))
                         )
                     ),
@@ -21290,9 +21289,8 @@
 	                    class = "card-body plot-card-body",
 	                    style = "overflow:hidden; padding:0px; width:100%; flex:1 1 auto; min-height:0; display:flex; flex-direction:column;",
 	                    div(class = "plot-card-main",
-                        style = "position:relative; flex:1 1 auto; min-height:0; width:100%; display:flex; align-items:center; justify-content:flex-start; overflow-x:auto; overflow-y:hidden;",
                         div(id = div_id,
-                            style = "position:relative; height:100%; width:100%; min-width:1050px; flex:0 0 auto;",
+                            class = "plot-card-drawing",
                             plotUIHomologous(paste0("plot_homo_", id_chr))
                         )
                     ),
@@ -21317,12 +21315,12 @@
                 class = "card-header",
                 style = "background-color:#E7E7E8; color:black; padding:10px 15px;",
                 div(
-                    style = "display:flex; align-items:center; justify-content:space-between; width:100%; gap:10px; min-height:30px;",
+                    class = "plot-card-header-row plot-card-header-row-full",
                     div(
-                        style = "display:flex; align-items:center; gap:8px; min-width:0; flex:1 1 auto; overflow:hidden;",
+                        class = "plot-card-identity",
                         div(
                             style = "min-width:0; flex:0 1 auto; display:flex; flex-direction:column; justify-content:center; gap:1px; line-height:1.05; overflow:hidden;",
-                            span(style = "display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:nowrap; overflow:hidden;",
+                            span(class = "plot-card-identity-name",
                                 tags$img(src = org_icon,
                                     alt = if (nzchar(org_name)) org_name else "Organism",
                                     style = "width:20px; height:20px; border-radius:50%; object-fit:contain; flex:0 0 20px; background:#f0f4f3;"),
@@ -21341,7 +21339,7 @@
                         chr_map_ui
                     ),
                     div(
-                        style = "display:flex; align-items:center; gap:8px; flex:0 0 auto;",
+                        class = "plot-card-actions",
                         db_links_ui,
                         tags$button(class = "btn btn-sm btn-export-svg", title = "Export plot as SVG",
                             onclick = sprintf("exportSVG('plot_homo_%s-plot', '%s_gene_structure.svg')", id_chr, gsub("[^A-Za-z0-9_-]", "_", gene_label)),
@@ -21357,9 +21355,8 @@
                 class = "card-body plot-card-body",
                 style = "overflow:hidden; padding:0px; width:100%; flex:1 1 auto; min-height:0; display:flex; flex-direction:column;",
                 div(class = "plot-card-main",
-                    style = "position:relative; flex:1 1 auto; min-height:0; width:100%; display:flex; align-items:center; justify-content:flex-start; overflow-x:auto; overflow-y:hidden;",
                     div(id = div_id,
-                        style = "position:relative; height:100%; width:100%; min-width:1050px; flex:0 0 auto;",
+                        class = "plot-card-drawing",
                         plotUIHomologous(paste0("plot_homo_", id_chr))
                     )
                 ),
@@ -24290,9 +24287,9 @@
                 class = "card-header",
                 style = sprintf("background-color:%s; color:%s; padding:7px 15px;", bg_col, fg_col),
                 div(
-                    style = "display:flex; align-items:center; justify-content:space-between; width:100%; gap:10px;",
+                    class = "plot-card-header-row",
                     div(
-                        style = "display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:nowrap; overflow:hidden;",
+                        class = "plot-card-identity plot-card-identity-compact",
                         tags$img(src = org_icon, alt = "",
                             style = "width:13px; height:13px; border-radius:50%; object-fit:contain; flex:0 0 13px; background:#f0f4f3;"),
                         span(style = "font-style:italic; font-weight:600; font-size:10.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
@@ -24307,7 +24304,7 @@
                         badge_ui
                     ),
                     div(
-                        style = "display:flex; align-items:center; gap:8px; flex:0 0 auto;",
+                        class = "plot-card-actions",
                         tags$button(class = "btn btn-sm btn-export-svg", title = "Export plot as SVG",
                             style = "padding:2px 8px; font-size:11px;",
                             onclick = sprintf("exportSVG('plot_ortho_%s-plot', '%s_transcript.svg')", id_chr, gsub("[^A-Za-z0-9_-]", "_", tx_title)),
@@ -24334,12 +24331,12 @@
                     class = "card-header",
                     style = "background-color:#E7E7E8; color:black; padding:10px 15px;",
                     div(
-                        style = "display:flex; align-items:center; justify-content:space-between; width:100%; gap:10px; min-height:30px;",
+                        class = "plot-card-header-row plot-card-header-row-full",
                         div(
-                            style = "display:flex; align-items:center; gap:8px; min-width:0; flex:1 1 auto; overflow:hidden;",
+                            class = "plot-card-identity",
                             div(
                                 style = "min-width:0; flex:0 1 auto; display:flex; flex-direction:column; justify-content:center; gap:1px; line-height:1.05; overflow:hidden;",
-                                span(style = "display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:nowrap; overflow:hidden;",
+                                span(class = "plot-card-identity-name",
                                     tags$img(src = org_icon,
                                         alt = if (nzchar(org_name)) org_name else "Organism",
                                         style = "width:20px; height:20px; border-radius:50%; object-fit:contain; flex:0 0 20px; background:#f0f4f3;"),
@@ -24358,7 +24355,7 @@
                             chr_map_ui
                         ),
                         div(
-                            style = "display:flex; align-items:center; gap:8px; flex:0 0 auto;",
+                            class = "plot-card-actions",
                             db_links_ui,
                             tags$button(class = "btn btn-sm btn-export-svg", title = "Export plot as SVG",
                                 onclick = sprintf("exportSVG('plot_ortho_%s-plot', '%s_gene_structure.svg')", id_chr, gsub("[^A-Za-z0-9_-]", "_", gene_label)),
@@ -24374,9 +24371,8 @@
 	                    class = "card-body plot-card-body",
 	                    style = "overflow:hidden; padding:0px; width:100%; flex:1 1 auto; min-height:0; display:flex; flex-direction:column;",
 	                    div(class = "plot-card-main",
-                        style = "position:relative; flex:1 1 auto; min-height:0; width:100%; display:flex; align-items:center; justify-content:flex-start; overflow-x:auto; overflow-y:hidden;",
                         div(id = div_id,
-                            style = "position:relative; height:100%; width:100%; min-width:1050px; flex:0 0 auto;",
+                            class = "plot-card-drawing",
                             plotUIOrtologous(paste0("plot_ortho_", id_chr))
                         )
                     ),
@@ -24421,9 +24417,8 @@
 	                    class = "card-body plot-card-body",
 	                    style = "overflow:hidden; padding:0px; width:100%; flex:1 1 auto; min-height:0; display:flex; flex-direction:column;",
 	                    div(class = "plot-card-main",
-                        style = "position:relative; flex:1 1 auto; min-height:0; width:100%; display:flex; align-items:center; justify-content:flex-start; overflow-x:auto; overflow-y:hidden;",
                         div(id = div_id,
-                            style = "position:relative; height:100%; width:100%; min-width:1050px; flex:0 0 auto;",
+                            class = "plot-card-drawing",
                             plotUIOrtologous(paste0("plot_ortho_", id_chr))
                         )
                     ),
@@ -24448,12 +24443,12 @@
                 class = "card-header",
                 style = "background-color:#E7E7E8; color:black; padding:10px 15px;",
                 div(
-                    style = "display:flex; align-items:center; justify-content:space-between; width:100%; gap:10px; min-height:30px;",
+                    class = "plot-card-header-row plot-card-header-row-full",
                     div(
-                        style = "display:flex; align-items:center; gap:8px; min-width:0; flex:1 1 auto; overflow:hidden;",
+                        class = "plot-card-identity",
                         div(
                             style = "min-width:0; flex:0 1 auto; display:flex; flex-direction:column; justify-content:center; gap:1px; line-height:1.05; overflow:hidden;",
-                            span(style = "display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:nowrap; overflow:hidden;",
+                            span(class = "plot-card-identity-name",
                                 tags$img(src = org_icon,
                                     alt = if (nzchar(org_name)) org_name else "Organism",
                                     style = "width:20px; height:20px; border-radius:50%; object-fit:contain; flex:0 0 20px; background:#f0f4f3;"),
@@ -24472,7 +24467,7 @@
                         chr_map_ui
                     ),
                     div(
-                        style = "display:flex; align-items:center; gap:8px; flex:0 0 auto;",
+                        class = "plot-card-actions",
                         db_links_ui,
                         tags$button(class = "btn btn-sm btn-export-svg", title = "Export plot as SVG",
                             onclick = sprintf("exportSVG('plot_ortho_%s-plot', '%s_gene_structure.svg')", id_chr, gsub("[^A-Za-z0-9_-]", "_", gene_label)),
@@ -24488,9 +24483,8 @@
                 class = "card-body plot-card-body",
                 style = "overflow:hidden; padding:0px; width:100%; flex:1 1 auto; min-height:0; display:flex; flex-direction:column;",
                 div(class = "plot-card-main",
-                    style = "position:relative; flex:1 1 auto; min-height:0; width:100%; display:flex; align-items:center; justify-content:flex-start; overflow-x:auto; overflow-y:hidden;",
                     div(id = div_id,
-                        style = "position:relative; height:100%; width:100%; min-width:1050px; flex:0 0 auto;",
+                        class = "plot-card-drawing",
                         plotUIOrtologous(paste0("plot_ortho_", id_chr))
                     )
                 ),

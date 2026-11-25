@@ -6821,6 +6821,7 @@ html[data-app-theme="dark"] .plot-card-footer .footer-base-pill {
     top: 8px;
     left: auto;
     right: auto;
+    margin-bottom: 12px;
     z-index: 60;
     justify-content: stretch;
     pointer-events: auto;
@@ -9432,16 +9433,61 @@ html[data-app-theme="dark"] .ortho-pip-no-ref-placeholder {
   position: relative;
 }
 
+.plot-card-header-row,
+.plot-card-identity,
+.plot-card-identity-name,
+.plot-card-actions,
+.plot-card-actions .db-links-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.plot-card-header-row {
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.plot-card-header-row-full {
+  min-height: 30px;
+}
+
+.plot-card-identity,
+.plot-card-actions {
+  gap: 5px 8px;
+}
+
+.plot-card-identity-name,
+.plot-card-identity-compact {
+  gap: 4px 6px;
+}
+
+.plot-card-identity span {
+  max-width: 100%;
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+}
+
+.plot-card-actions .db-links-group {
+  flex: 0 1 auto;
+}
+
 .plot-card-body .plot-card-main {
+  position: relative;
+  width: 100%;
+  min-width: 0;
   padding-bottom: 6px;
-  overflow: visible !important;
-  /* Custom thinner and near-transparent scrollbar for horizontal viewing */
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-inline: contain;
   scrollbar-width: thin;
-  scrollbar-color: rgba(144, 164, 174, 0.02) transparent;
+  scrollbar-color: rgba(91, 125, 147, 0.55) transparent;
 }
 
 .plot-card-body .plot-card-main::-webkit-scrollbar {
-  height: 2px;
+  height: 6px;
 }
 
 .plot-card-body .plot-card-main::-webkit-scrollbar-track {
@@ -9449,12 +9495,21 @@ html[data-app-theme="dark"] .ortho-pip-no-ref-placeholder {
 }
 
 .plot-card-body .plot-card-main::-webkit-scrollbar-thumb {
-  background-color: rgba(144, 164, 174, 0.02);
+  background-color: rgba(91, 125, 147, 0.55);
   border-radius: 4px;
 }
 
 .plot-card-body .plot-card-main::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(144, 164, 174, 0.08);
+  background-color: rgba(91, 125, 147, 0.75);
+}
+
+.plot-card-drawing {
+  position: relative;
+  width: var(--plot-drawing-width, 100%);
+}
+
+.plot-card-drawing [data-responsive-plot-label-hidden] {
+  visibility: hidden;
 }
 
 .promoter-plot-container {
@@ -9472,14 +9527,8 @@ html[data-app-theme="dark"] .ortho-pip-no-ref-placeholder {
 .plot-transcript-card .plot-card-body > .plot-card-footer {
   position: relative;
   inset: auto;
-  flex: 0 0 30px;
+  flex: 0 0 auto;
   width: 100%;
-}
-
-/* Compact plots contain a safe lower margin inside the SVG. Reclaim part of
-   it so the card stays close to its original height without covering genes. */
-.app-shell.compact-visual-mode .plot-transcript-card .plot-card-body > .plot-card-footer {
-  margin-top: -18px;
 }
 
 .plot-transcript-card .promoter-plot-container,
@@ -9676,6 +9725,9 @@ html[data-app-theme="dark"] .plot-module-render-status {
   .card .card-body {
     padding: 15px;
   }
+  .plots-zoom-wrap .card {
+    margin-inline: 0;
+  }
   #shiny-notification-panel {
     top: 10px;
     right: 10px;
@@ -9784,35 +9836,12 @@ html[data-app-theme="dark"] {
 }
 
 .app-sidebar {
-  animation: appSidebarReveal 0.42s var(--app-motion-ease) both;
+  animation: appSidebarReveal 0.42s var(--app-motion-ease) backwards;
 }
 
 .app-nav .app-nav-btn {
   position: relative;
   overflow: hidden;
-  transform: translateZ(0);
-  opacity: 0;
-  animation: appItemReveal 0.32s var(--app-motion-ease) both;
-}
-
-.app-nav .app-nav-btn:nth-child(1) {
-  animation-delay: 0.02s;
-}
-
-.app-nav .app-nav-btn:nth-child(2) {
-  animation-delay: 0.05s;
-}
-
-.app-nav .app-nav-btn:nth-child(3) {
-  animation-delay: 0.08s;
-}
-
-.app-nav .app-nav-btn:nth-child(4) {
-  animation-delay: 0.11s;
-}
-
-.app-nav .app-nav-btn:nth-child(5) {
-  animation-delay: 0.14s;
 }
 
 .app-nav-btn:hover {
@@ -13343,12 +13372,8 @@ html[data-app-theme="dark"] .string-network-error .error-message {
   min-height: 88px !important;
 }
 
-/* While a card plot is loading, keep container width equal to the visible card width.
-   This avoids the initial extra-wide white block caused by the inline min-width (1050px). */
-.plot-card-main.app-plot-loading > div[id^="plot-container-homo-"],
-.plot-card-main.app-plot-loading > div[id^="plot-container-ortho-"] {
-  min-width: 100% !important;
-  width: 100% !important;
+.plot-card-main.app-plot-loading > .plot-card-drawing {
+  width: 100%;
 }
 
 /* Plot loading placeholder: DNA animation shown until girafe SVG renders over it */
@@ -15126,8 +15151,8 @@ html[data-app-theme="dark"] .plot-card-footer .footer-item.footer-item-papers + 
     width: 100% !important;
     max-width: 100% !important;
     min-width: 0;
-    height: 100dvh;
     height: 100vh;
+    height: 100dvh;
     border-radius: 0;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
@@ -15255,6 +15280,20 @@ html[data-app-theme="dark"] .plot-card-footer .footer-item.footer-item-papers + 
   .app-sidebar {
     border-radius: 16px;
   }
+  .app-sidebar .app-brand,
+.app-sidebar .app-brand-text {
+    gap: 6px;
+  }
+  .app-sidebar .app-brand-logo {
+    width: 32px;
+    height: 32px;
+  }
+  .app-sidebar .app-brand-title {
+    font-size: 27px;
+  }
+  .app-sidebar .app-brand-divider {
+    height: 30px;
+  }
   .app-main-pane {
     padding: 6px;
     border-radius: 16px;
@@ -15266,6 +15305,10 @@ html[data-app-theme="dark"] .plot-card-footer .footer-item.footer-item-papers + 
   .card-header .btn {
     font-size: 10px !important;
     padding: 2px 6px !important;
+  }
+  .plot-card-actions .db-link-badge,
+.plot-card-actions .btn {
+    min-height: 32px;
   }
   /* Plot cards: scrollable container on small phones — do NOT override
      ggiraph internal dimensions; the library must set its own sizes. */
@@ -15290,6 +15333,14 @@ html[data-app-theme="dark"] .plot-card-footer .footer-item.footer-item-papers + 
     width: 100%;
     white-space: normal;
     gap: 2px 8px;
+  }
+  .plot-card-footer .footer-item-composition,
+.plot-card-footer .footer-composition-inline {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  .plot-card-footer .footer-composition-inline {
+    gap: 4px 8px;
   }
   .plot-card-footer .footer-label,
 .plot-card-footer .footer-value,
@@ -17939,6 +17990,11 @@ button.mobile-ctx-hamburger::-moz-focus-inner {
 #plot-container,
 #ortho-plot-container {
   min-width: 100%;
+}
+
+/* Comparison views retain their shared horizontal scroll area. */
+.plots-zoom-wrap :is(#homo-aligned-card-shell, #homo-pip-card-shell, #homo-multipip-card-shell,   #ortho-aligned-card-shell, #ortho-pip-card-shell, #ortho-multipip-card-shell) {
+  width: var(--plot-drawing-width, 100%) !important;
   transition: width 0.2s ease;
 }
 
@@ -22475,11 +22531,10 @@ html[data-app-theme="dark"] .genomic-neighbor-details dd {
 .result-workspace-subheader {
   position: relative;
   z-index: 2;
-  height: 48px;
   min-height: 48px;
-  max-height: 48px;
   box-sizing: border-box;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -22502,6 +22557,7 @@ html[data-app-theme="dark"] .genomic-neighbor-details dd {
 
 .result-workspace-navigation {
   flex: 1 1 auto;
+  flex-wrap: wrap;
   gap: 7px;
 }
 
@@ -22576,6 +22632,7 @@ html[data-app-theme="dark"] .genomic-neighbor-details dd {
 }
 
 .result-workspace-tabs {
+  flex-wrap: wrap;
   gap: 3px;
   padding: 2px;
   border: 1px solid rgba(133, 157, 176, 0.22);
@@ -22658,7 +22715,8 @@ html[data-app-theme="dark"] .genomic-neighbor-details dd {
 }
 
 .result-workspace-tools {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 5px;
 }
@@ -23112,30 +23170,12 @@ html[data-app-theme="dark"] .result-workspace-table-body {
 
 @media (max-width: 1180px) {
   .result-workspace-subheader {
-    align-items: center;
-    flex-direction: row;
     gap: 5px;
-  }
-  .result-workspace-navigation {
-    width: auto;
-    min-width: 0;
-    overflow: hidden;
-  }
-  .result-workspace-tools {
-    width: auto;
-    flex: 0 0 auto;
-    justify-content: flex-end;
   }
   .result-workspace-nav-button,
 .result-workspace-tool-trigger {
     padding-inline: 7px;
     font-size: 10.5px;
-  }
-  #ortho_result_workspace_subheader[data-active-view="alignment"] {
-    height: 86px;
-    min-height: 86px;
-    max-height: 86px;
-    flex-wrap: wrap;
   }
   #ortho_result_workspace_subheader[data-active-view="alignment"] .result-workspace-alignment-methods {
     order: 3;
@@ -23151,38 +23191,19 @@ html[data-app-theme="dark"] .result-workspace-table-body {
     width: calc(100% - 12px);
   }
   .result-workspace-subheader {
-    height: 48px;
-    min-height: 48px;
-    max-height: 48px;
     padding: 4px 5px;
     border-radius: 0 0 12px 12px;
   }
-  #ortho_result_workspace_subheader[data-active-view="alignment"] {
-    height: 86px;
-    min-height: 86px;
-    max-height: 86px;
-  }
   .result-workspace-navigation {
-    align-items: center;
-    flex-direction: row;
-    flex: 1 1 auto;
-    min-width: 0;
+    flex-basis: 100%;
   }
   .result-workspace-tabs {
     flex: 1 1 auto;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .result-workspace-tabs::-webkit-scrollbar {
-    display: none;
+    justify-content: space-evenly;
   }
   .result-workspace-nav-button {
     flex: 0 0 auto;
     min-height: 32px;
-  }
-  .result-workspace-tools {
-    flex: 0 0 auto;
-    overflow: visible;
   }
   .result-workspace-menu {
     position: fixed;
@@ -23228,8 +23249,13 @@ html[data-app-theme="dark"] .result-workspace-table-body {
     display: none;
   }
   .result-workspace-tool-trigger {
-    width: 32px;
+    width: 36px;
+    min-height: 36px;
     padding: 0;
+  }
+  .result-workspace-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .result-workspace-tool-chevron {
     display: none;

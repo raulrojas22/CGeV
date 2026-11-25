@@ -154,6 +154,7 @@
       window.sessionStorage.setItem(STORAGE_KEY, rulerVisible ? 'true' : 'false');
     } catch (err) {}
     applyState(document);
+    document.dispatchEvent(new Event('cgv:genomic-context-visibility'));
     return rulerVisible;
   }
 
@@ -163,6 +164,7 @@
     contextVisible[key] = !!nextVisible;
     persistContextVisible();
     applyState(document);
+    document.dispatchEvent(new Event('cgv:genomic-context-visibility'));
     return contextVisible[key];
   }
 
