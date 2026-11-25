@@ -147,7 +147,7 @@ init_cache_warm_domain <- function(append_status_fn = NULL) {
             if (isTRUE(warmed_ok)) {
                 mark_annotation_warmed(p)
             }
-        })
+        }, gcFirst = FALSE)
         if (!is.null(status_rv) && annotation_is_warmed(p)) {
             lbl <- as.character(context_label %||% basename(p))
             append_status_safe(
@@ -196,7 +196,7 @@ init_cache_warm_domain <- function(append_status_fn = NULL) {
                 try(get_cached_fafile(gp), silent = TRUE)
             }
             mark_genome_warmed(gp)
-        })
+        }, gcFirst = FALSE)
         if (!is.null(status_rv) && genome_is_warmed(gp)) {
             lbl <- as.character(context_label %||% basename(gp))
             append_status_safe(
@@ -217,7 +217,7 @@ init_cache_warm_domain <- function(append_status_fn = NULL) {
                 parse_assembly_report_file(rp),
                 error = function(e) NULL
             )
-        })
+        }, gcFirst = FALSE)
         if (!is.null(status_rv)) {
             lbl <- as.character(context_label %||% basename(rp))
             append_status_safe(
@@ -235,7 +235,7 @@ init_cache_warm_domain <- function(append_status_fn = NULL) {
 
         elapsed <- system.time({
             ok <- tryCatch(warm_alias_index(org, base_dir = base_dir), error = function(e) FALSE)
-        })
+        }, gcFirst = FALSE)
         if (!is.null(status_rv)) {
             lbl <- as.character(context_label %||% org)
             if (isTRUE(ok)) {
