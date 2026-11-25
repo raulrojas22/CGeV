@@ -6486,20 +6486,22 @@
 
     merge_feature_ranges <- function(ranges_df) {
         out <- unique_feature_ranges(ranges_df)
-        if (nrow(out) <= 1) {
+        n <- nrow(out)
+        if (n <= 1L) {
             return(out)
         }
-        merged <- data.frame(start = out$start[1], end = out$end[1], stringsAsFactors = FALSE)
-        if (nrow(out) > 1) {
-            for (i in 2:nrow(out)) {
-                if (out$start[i] <= merged$end[nrow(merged)] + 1) {
-                    merged$end[nrow(merged)] <- max(merged$end[nrow(merged)], out$end[i])
-                } else {
-                    merged <- rbind(merged, data.frame(start = out$start[i], end = out$end[i], stringsAsFactors = FALSE))
-                }
-            }
-        }
-        merged
+        s <- out$start
+        e <- out$end
+        prev_max_end <- cummax(e[-n])
+        is_new <- c(TRUE, s[-1L] > (prev_max_end + 1))
+        grp_starts <- which(is_new)
+        grp_ends <- c(grp_starts[-1L] - 1L, n)
+        max_e <- cummax(e)
+        data.frame(
+            start = s[grp_starts],
+            end = max_e[grp_ends],
+            stringsAsFactors = FALSE
+        )
     }
 
     feature_ranges_union_length <- function(ranges_df) {
@@ -10126,6 +10128,7 @@
         homoPlotTimingTracker_rv = homoPlotTimingTracker,
         orthoRenderedPlotIds_rv = orthoRenderedPlotIds,
         orthoInsertedCardIds_rv = orthoInsertedCardIds,
+        orthoHydratedIsoformIds_rv = orthoHydratedIsoformIds,
         orthoFooterOutputsBound_rv = orthoFooterOutputsBound,
         orthoDownloadOutputsBound_rv = orthoDownloadOutputsBound,
         orthoPlotTimingTracker_rv = orthoPlotTimingTracker,
@@ -10736,198 +10739,12 @@
         )
     }
 
-	    alignedRepresentativePlotIdsOrthologous <- reactive({
-	        ids <- as.character(sortedPlotIdsOrthologous() %||% integer(0))
-        if (length(ids) == 0L) {
-            return(character(0))
-        }
-        current_mode <- tolower(trimws(as.character(input$ortho_visual_mode %||% "compact")))
-        if (!identical(current_mode, "aligned")) {
-            # Representative selection is only consumed by Alignment.  Keep the
-            # hidden shell cheap; switching modes invalidates this reactive and
-            # runs the exact same selection algorithm on demand.
-            return(ids)
-        }
-
-        titles_map <- tryCatch(titlesOrthologous(), error = function(e) list())
-        org_map <- tryCatch(organismInfoOrthologous(), error = function(e) list())
-        ann_map <- tryCatch(annotationPathsOrthologous(), error = function(e) list())
-        files_map <- tryCatch(fileDataOrthologous(), error = function(e) list())
-        gene_meta_map <- tryCatch(plotGeneMetaOrthologous(), error = function(e) list())
-
-        first_non_empty_local <- function(...) {
-            vals <- unlist(list(...), use.names = FALSE)
-            for (v in vals) {
-                txt <- trimws(as.character(v %||% ""))
-                if (!is.na(txt) && nzchar(txt)) {
-                    return(txt)
-                }
-            }
-            ""
-        }
-        norm_key_local <- function(x) {
-            tolower(trimws(as.character(x %||% "")))
-        }
-        tx_types_local <- c(
-            "mrna", "transcript", "ncrna", "rrna", "trna", "lncrna", "lnc_rna",
-            "pseudogenic_transcript", "primary_transcript", "pre_mirna", "mirna",
-            "snrna", "snorna", "guide_rna", "rnase_p_rna"
-        )
-
-        candidate_rows <- lapply(seq_along(ids), function(idx) {
-            plot_id <- ids[[idx]]
-            fd <- tryCatch(files_map[[plot_id]], error = function(e) NULL)
-            if (is.null(fd) || !is.data.frame(fd) || nrow(fd) == 0L) {
-                return(NULL)
-            }
-
-            ttl <- as.character(tryCatch(titles_map[[plot_id]], error = function(e) "") %||% "")
-            meta <- tryCatch(gene_meta_map[[plot_id]], error = function(e) NULL)
-            gene_key <- canonical_gene_group_key(
-                query_gene = as.character(meta$query_gene %||% ""),
-                matched_gene_name = as.character(meta$display_gene_name %||% meta$matched_gene_name %||% ""),
-                matched_gene_id = as.character(meta$matched_gene_id %||% ""),
-                title_gene = as.character(extract_title_field(ttl, "Gene") %||% "")
-            )
-
-            ann_key <- norm_key_local(tryCatch(ann_map[[plot_id]], error = function(e) ""))
-            org_key <- if (nzchar(ann_key)) {
-                paste0("ann:", ann_key)
-            } else {
-                paste0("org:", norm_key_local(tryCatch(org_map[[plot_id]]$name, error = function(e) "")))
-            }
-
-            types <- tolower(trimws(as.character(fd$V3 %||% rep("", nrow(fd)))))
-            starts <- suppressWarnings(as.numeric(fd$V4))
-            ends <- suppressWarnings(as.numeric(fd$V5))
-            attrs <- as.character(fd$V9 %||% rep("", nrow(fd)))
-
-            exon_n <- sum(types == "exon", na.rm = TRUE)
-            if (!is.finite(exon_n) || exon_n <= 0L) {
-                exon_n <- sum(types == "cds", na.rm = TRUE)
-            }
-
-            cds_ranges <- as_feature_ranges(fd[types == "cds", , drop = FALSE])
-            cds_len <- feature_ranges_union_length(unique_feature_ranges(cds_ranges))
-            if (!is.finite(cds_len)) cds_len <- NA_real_
-
-            tx_rows <- which(types %in% tx_types_local)
-            tx_len <- NA_real_
-            tx_label <- trimws(as.character(extract_title_field(ttl, "Transcript") %||% ""))
-            if (length(tx_rows) > 0L) {
-                tx_idx <- tx_rows[1L]
-                tx_len <- suppressWarnings(as.numeric(ends[tx_idx] - starts[tx_idx] + 1))
-                parsed <- tryCatch(parse_gff_attributes(attrs[tx_idx]), error = function(e) list())
-                tx_label <- first_non_empty_local(
-                    tryCatch(pick_attr(parsed, c("transcript_id", "id", "name", "transcript")), error = function(e) ""),
-                    tx_label
-                )
-            }
-            if (!is.finite(tx_len) || tx_len <= 0L) {
-                tx_span <- tryCatch(compute_transcript_span(fd), error = function(e) c(start = NA_real_, end = NA_real_))
-                tx_len <- suppressWarnings(as.numeric(transcript_span_length(tx_span)))
-            }
-            if (!is.finite(tx_len)) tx_len <- NA_real_
-            if (!nzchar(tx_label)) tx_label <- paste0("Tx_", plot_id)
-
-            # NCBI canonical priority (1=best ... 6=fallback to heuristics)
-            ncbi_priority <- 6L
-            if (length(tx_rows) > 0L) {
-                source_val <- tolower(trimws(as.character(fd$V2[tx_rows[1L]] %||% "")))
-                tag_raw    <- parsed[["tag"]] %||% character(0)
-                tag_vals   <- tryCatch(
-                    tolower(trimws(unlist(strsplit(paste(tag_raw, collapse = ","), ",")))),
-                    error = function(e) character(0)
-                )
-                is_nm_nr <- grepl("^(NM_|NR_)", tx_label, ignore.case = TRUE)
-                if (any(tag_vals == "mane select")) {
-                    ncbi_priority <- 1L
-                } else if (any(tag_vals == "refseq select")) {
-                    ncbi_priority <- 2L
-                } else if (source_val == "bestrefseq" && is_nm_nr) {
-                    ncbi_priority <- 3L
-                } else if (source_val == "bestrefseq") {
-                    ncbi_priority <- 4L
-                } else if (is_nm_nr) {
-                    ncbi_priority <- 5L
-                }
-            }
-
-            data.frame(
-                plot_id       = plot_id,
-                group_key     = paste(org_key, gene_key, sep = "||"),
-                load_idx      = as.integer(idx),
-                is_canonical  = isTRUE(meta$is_canonical),
-                is_canonical_copy = isTRUE(meta$is_canonical_copy),
-                cds_len       = as.numeric(cds_len),
-                tx_len        = as.numeric(tx_len),
-                exon_n        = as.integer(exon_n),
-                tx_label      = as.character(tx_label),
-                ncbi_priority = ncbi_priority,
-                stringsAsFactors = FALSE
-            )
-        })
-
-        candidate_df <- do.call(rbind,  Filter(Negate(is.null), candidate_rows))
-        if (is.null(candidate_df) || nrow(candidate_df) == 0L) {
-            return(ids)
-        }
-
-        choose_one_id <- function(df_group) {
-            if (is.null(df_group) || nrow(df_group) == 0L) return(NA_character_)
-            canonical_group <- df_group[df_group$is_canonical & !df_group$is_canonical_copy, , drop = FALSE]
-            if (nrow(canonical_group) > 0L) {
-                df_group <- canonical_group
-            }
-            has_cds <- any(is.finite(df_group$cds_len) & df_group$cds_len > 0, na.rm = TRUE)
-            ord <- if (has_cds) {
-                order(
-                    !df_group$is_canonical,
-                    df_group$is_canonical_copy,
-                    df_group$ncbi_priority,
-                    -ifelse(is.finite(df_group$cds_len), df_group$cds_len, -Inf),
-                    -ifelse(is.finite(df_group$tx_len),  df_group$tx_len,  -Inf),
-                    -ifelse(is.finite(df_group$exon_n),  df_group$exon_n,  -Inf),
-                    tolower(df_group$tx_label),
-                    df_group$load_idx
-                )
-            } else {
-                order(
-                    !df_group$is_canonical,
-                    df_group$is_canonical_copy,
-                    df_group$ncbi_priority,
-                    -ifelse(is.finite(df_group$tx_len),  df_group$tx_len,  -Inf),
-                    -ifelse(is.finite(df_group$exon_n),  df_group$exon_n,  -Inf),
-                    tolower(df_group$tx_label),
-                    df_group$load_idx
-                )
-            }
-            as.character(df_group$plot_id[ord[1L]] %||% NA_character_)
-        }
-
-	        selected_ids <- unlist(lapply(split(candidate_df, candidate_df$group_key), choose_one_id), use.names = FALSE)
-	        selected_ids <- unique(as.character(selected_ids %||% character(0)))
-	        selected_ids <- selected_ids[nzchar(selected_ids)]
-	        selected_ids <- ids[ids %in% selected_ids]
-	        if (length(ids) > 1L && length(selected_ids) <= 1L) {
-	            ids
-	        } else {
-	            selected_ids
-	        }
-	    })
-
-	    pipRepresentativePlotIdsOrthologous <- reactive({
-		        ids <- as.character(sortedPlotIdsOrthologous() %||% integer(0))
-	        if (length(ids) == 0L) {
-	            return(character(0))
-	        }
-
-	        titles_map <- tryCatch(titlesOrthologous(), error = function(e) list())
-	        org_map <- tryCatch(organismInfoOrthologous(), error = function(e) list())
-	        ann_map <- tryCatch(annotationPathsOrthologous(), error = function(e) list())
-	        files_map <- tryCatch(fileDataOrthologous(), error = function(e) list())
-	        gene_meta_map <- tryCatch(plotGeneMetaOrthologous(), error = function(e) list())
-
+	    select_ortho_representative_plot_ids <- function(ids,
+	                                                     titles_map,
+	                                                     org_map,
+	                                                     ann_map,
+	                                                     files_map,
+	                                                     gene_meta_map) {
 	        first_non_empty_local <- function(...) {
 	            vals <- unlist(list(...), use.names = FALSE)
 	            for (v in vals) {
@@ -10947,13 +10764,18 @@
 	            "snrna", "snorna", "guide_rna", "rnase_p_rna"
 	        )
 
-	        candidate_rows <- lapply(seq_along(ids), function(idx) {
+	        n_ids <- length(ids)
+	        valid_mask <- logical(n_ids)
+	        group_keys <- character(n_ids)
+	        is_canon_vec <- logical(n_ids)
+	        is_copy_vec <- logical(n_ids)
+
+	        for (idx in seq_len(n_ids)) {
 	            plot_id <- ids[[idx]]
 	            fd <- tryCatch(files_map[[plot_id]], error = function(e) NULL)
 	            if (is.null(fd) || !is.data.frame(fd) || nrow(fd) == 0L) {
-	                return(NULL)
+	                next
 	            }
-
 	            ttl <- as.character(tryCatch(titles_map[[plot_id]], error = function(e) "") %||% "")
 	            meta <- tryCatch(gene_meta_map[[plot_id]], error = function(e) NULL)
 	            gene_key <- canonical_gene_group_key(
@@ -10962,97 +10784,114 @@
 	                matched_gene_id = as.character(meta$matched_gene_id %||% ""),
 	                title_gene = as.character(extract_title_field(ttl, "Gene") %||% "")
 	            )
-
 	            ann_key <- norm_key_local(tryCatch(ann_map[[plot_id]], error = function(e) ""))
 	            org_key <- if (nzchar(ann_key)) {
 	                paste0("ann:", ann_key)
 	            } else {
 	                paste0("org:", norm_key_local(tryCatch(org_map[[plot_id]]$name, error = function(e) "")))
 	            }
-
-	            types <- tolower(trimws(as.character(fd$V3 %||% rep("", nrow(fd)))))
-	            starts <- suppressWarnings(as.numeric(fd$V4))
-	            ends <- suppressWarnings(as.numeric(fd$V5))
-	            attrs <- as.character(fd$V9 %||% rep("", nrow(fd)))
-
-	            exon_n <- sum(types == "exon", na.rm = TRUE)
-	            if (!is.finite(exon_n) || exon_n <= 0L) {
-	                exon_n <- sum(types == "cds", na.rm = TRUE)
-	            }
-
-	            cds_ranges <- as_feature_ranges(fd[types == "cds", , drop = FALSE])
-	            cds_len <- feature_ranges_union_length(unique_feature_ranges(cds_ranges))
-	            if (!is.finite(cds_len)) cds_len <- NA_real_
-
-	            tx_rows <- which(types %in% tx_types_local)
-	            tx_len <- NA_real_
-	            tx_label <- trimws(as.character(extract_title_field(ttl, "Transcript") %||% ""))
-	            if (length(tx_rows) > 0L) {
-	                tx_idx <- tx_rows[1L]
-	                tx_len <- suppressWarnings(as.numeric(ends[tx_idx] - starts[tx_idx] + 1))
-	                parsed <- tryCatch(parse_gff_attributes(attrs[tx_idx]), error = function(e) list())
-	                tx_label <- first_non_empty_local(
-	                    tryCatch(pick_attr(parsed, c("transcript_id", "id", "name", "transcript")), error = function(e) ""),
-	                    tx_label
-	                )
-	            }
-	            if (!is.finite(tx_len) || tx_len <= 0L) {
-	                tx_span <- tryCatch(compute_transcript_span(fd), error = function(e) c(start = NA_real_, end = NA_real_))
-	                tx_len <- suppressWarnings(as.numeric(transcript_span_length(tx_span)))
-	            }
-	            if (!is.finite(tx_len)) tx_len <- NA_real_
-	            if (!nzchar(tx_label)) tx_label <- paste0("Tx_", plot_id)
-
-	            # NCBI canonical priority (1=best ... 6=fallback to heuristics)
-	            ncbi_priority <- 6L
-	            if (length(tx_rows) > 0L) {
-	                source_val <- tolower(trimws(as.character(fd$V2[tx_rows[1L]] %||% "")))
-	                tag_raw    <- parsed[["tag"]] %||% character(0)
-	                tag_vals   <- tryCatch(
-	                    tolower(trimws(unlist(strsplit(paste(tag_raw, collapse = ","), ",")))),
-	                    error = function(e) character(0)
-	                )
-	                is_nm_nr <- grepl("^(NM_|NR_)", tx_label, ignore.case = TRUE)
-	                if (any(tag_vals == "mane select")) {
-	                    ncbi_priority <- 1L
-	                } else if (any(tag_vals == "refseq select")) {
-	                    ncbi_priority <- 2L
-	                } else if (source_val == "bestrefseq" && is_nm_nr) {
-	                    ncbi_priority <- 3L
-	                } else if (source_val == "bestrefseq") {
-	                    ncbi_priority <- 4L
-	                } else if (is_nm_nr) {
-	                    ncbi_priority <- 5L
-	                }
-	            }
-
-	            data.frame(
-	                plot_id       = plot_id,
-	                group_key     = paste(org_key, gene_key, sep = "||"),
-	                load_idx      = as.integer(idx),
-	                is_canonical  = isTRUE(meta$is_canonical),
-	                is_canonical_copy = isTRUE(meta$is_canonical_copy),
-	                cds_len       = as.numeric(cds_len),
-	                tx_len        = as.numeric(tx_len),
-	                exon_n        = as.integer(exon_n),
-	                tx_label      = as.character(tx_label),
-	                ncbi_priority = ncbi_priority,
-	                stringsAsFactors = FALSE
-	            )
-	        })
-
-	        candidate_df <- do.call(rbind,  Filter(Negate(is.null), candidate_rows))
-	        if (is.null(candidate_df) || nrow(candidate_df) == 0L) {
-	            return(ids)
+	            valid_mask[[idx]] <- TRUE
+	            group_keys[[idx]] <- paste(org_key, gene_key, sep = "||")
+	            is_canon_vec[[idx]] <- isTRUE(meta$is_canonical)
+	            is_copy_vec[[idx]] <- isTRUE(meta$is_canonical_copy)
 	        }
 
-	        choose_one_id <- function(df_group) {
-	            if (is.null(df_group) || nrow(df_group) == 0L) return(NA_character_)
-	            canonical_mask <- df_group$is_canonical & !df_group$is_canonical_copy
-	            canonical_group <- df_group[canonical_mask, , drop = FALSE]
-	            if (nrow(canonical_group) > 0L) {
-	                df_group <- canonical_group
+	        valid_idx <- which(valid_mask)
+	        if (length(valid_idx) == 0L) {
+	            return(NULL)
+	        }
+
+	        score_candidate_indices <- function(cand_indices) {
+	            rows <- lapply(cand_indices, function(idx) {
+	                plot_id <- ids[[idx]]
+	                fd <- tryCatch(files_map[[plot_id]], error = function(e) NULL)
+	                ttl <- as.character(tryCatch(titles_map[[plot_id]], error = function(e) "") %||% "")
+
+	                types <- tolower(trimws(as.character(fd$V3 %||% rep("", nrow(fd)))))
+	                starts <- suppressWarnings(as.numeric(fd$V4))
+	                ends <- suppressWarnings(as.numeric(fd$V5))
+	                attrs <- as.character(fd$V9 %||% rep("", nrow(fd)))
+
+	                exon_n <- sum(types == "exon", na.rm = TRUE)
+	                if (!is.finite(exon_n) || exon_n <= 0L) {
+	                    exon_n <- sum(types == "cds", na.rm = TRUE)
+	                }
+
+	                cds_ranges <- as_feature_ranges(fd[types == "cds", , drop = FALSE])
+	                cds_len <- feature_ranges_union_length(unique_feature_ranges(cds_ranges))
+	                if (!is.finite(cds_len)) cds_len <- NA_real_
+
+	                tx_rows <- which(types %in% tx_types_local)
+	                tx_len <- NA_real_
+	                tx_label <- trimws(as.character(extract_title_field(ttl, "Transcript") %||% ""))
+	                parsed <- list()
+	                if (length(tx_rows) > 0L) {
+	                    tx_idx <- tx_rows[1L]
+	                    tx_len <- suppressWarnings(as.numeric(ends[tx_idx] - starts[tx_idx] + 1))
+	                    parsed <- tryCatch(parse_gff_attributes(attrs[tx_idx]), error = function(e) list())
+	                    tx_label <- first_non_empty_local(
+	                        tryCatch(pick_attr(parsed, c("transcript_id", "id", "name", "transcript")), error = function(e) ""),
+	                        tx_label
+	                    )
+	                }
+	                if (!is.finite(tx_len) || tx_len <= 0L) {
+	                    tx_span <- tryCatch(compute_transcript_span(fd), error = function(e) c(start = NA_real_, end = NA_real_))
+	                    tx_len <- suppressWarnings(as.numeric(transcript_span_length(tx_span)))
+	                }
+	                if (!is.finite(tx_len)) tx_len <- NA_real_
+	                if (!nzchar(tx_label)) tx_label <- paste0("Tx_", plot_id)
+
+	                # NCBI canonical priority (1=best ... 6=fallback to heuristics)
+	                ncbi_priority <- 6L
+	                if (length(tx_rows) > 0L) {
+	                    source_val <- tolower(trimws(as.character(fd$V2[tx_rows[1L]] %||% "")))
+	                    tag_raw    <- parsed[["tag"]] %||% character(0)
+	                    tag_vals   <- tryCatch(
+	                        tolower(trimws(unlist(strsplit(paste(tag_raw, collapse = ","), ",")))),
+	                        error = function(e) character(0)
+	                    )
+	                    is_nm_nr <- grepl("^(NM_|NR_)", tx_label, ignore.case = TRUE)
+	                    if (any(tag_vals == "mane select")) {
+	                        ncbi_priority <- 1L
+	                    } else if (any(tag_vals == "refseq select")) {
+	                        ncbi_priority <- 2L
+	                    } else if (source_val == "bestrefseq" && is_nm_nr) {
+	                        ncbi_priority <- 3L
+	                    } else if (source_val == "bestrefseq") {
+	                        ncbi_priority <- 4L
+	                    } else if (is_nm_nr) {
+	                        ncbi_priority <- 5L
+	                    }
+	                }
+
+	                data.frame(
+	                    plot_id           = plot_id,
+	                    load_idx          = as.integer(idx),
+	                    is_canonical      = is_canon_vec[[idx]],
+	                    is_canonical_copy = is_copy_vec[[idx]],
+	                    cds_len           = as.numeric(cds_len),
+	                    tx_len            = as.numeric(tx_len),
+	                    exon_n            = as.integer(exon_n),
+	                    tx_label          = as.character(tx_label),
+	                    ncbi_priority     = ncbi_priority,
+	                    stringsAsFactors  = FALSE
+	                )
+	            })
+	            do.call(rbind, rows)
+	        }
+
+	        choose_one_from_group <- function(group_indices) {
+	            if (length(group_indices) == 0L) return(NA_character_)
+	            canon_indices <- group_indices[is_canon_vec[group_indices] & !is_copy_vec[group_indices]]
+	            if (length(canon_indices) == 1L) {
+	                return(as.character(ids[[canon_indices[[1L]]]]))
 	            }
+	            pool_indices <- if (length(canon_indices) > 0L) canon_indices else group_indices
+	            if (length(pool_indices) == 1L) {
+	                return(as.character(ids[[pool_indices[[1L]]]]))
+	            }
+	            df_group <- score_candidate_indices(pool_indices)
+	            if (is.null(df_group) || nrow(df_group) == 0L) return(NA_character_)
 	            has_cds <- any(is.finite(df_group$cds_len) & df_group$cds_len > 0, na.rm = TRUE)
 	            ord <- if (has_cds) {
 	                order(
@@ -11079,10 +10918,73 @@
 	            as.character(df_group$plot_id[ord[1L]] %||% NA_character_)
 	        }
 
-	        selected_ids <- unlist(lapply(split(candidate_df, candidate_df$group_key), choose_one_id), use.names = FALSE)
+	        grouped <- split(valid_idx, group_keys[valid_idx])
+	        selected_ids <- unlist(lapply(grouped, choose_one_from_group), use.names = FALSE)
 	        selected_ids <- unique(as.character(selected_ids %||% character(0)))
 	        selected_ids <- selected_ids[nzchar(selected_ids)]
-	        selected_ids <- ids[ids %in% selected_ids]
+	        ids[ids %in% selected_ids]
+	    }
+
+	    alignedRepresentativePlotIdsOrthologous <- reactive({
+	        ids <- as.character(sortedPlotIdsOrthologous() %||% integer(0))
+        if (length(ids) == 0L) {
+            return(character(0))
+        }
+        current_mode <- tolower(trimws(as.character(input$ortho_visual_mode %||% "compact")))
+        if (!identical(current_mode, "aligned")) {
+            # Representative selection is only consumed by Alignment.  Keep the
+            # hidden shell cheap; switching modes invalidates this reactive and
+            # runs the exact same selection algorithm on demand.
+            return(ids)
+        }
+
+        titles_map <- tryCatch(titlesOrthologous(), error = function(e) list())
+        org_map <- tryCatch(organismInfoOrthologous(), error = function(e) list())
+        ann_map <- tryCatch(annotationPathsOrthologous(), error = function(e) list())
+        files_map <- tryCatch(fileDataOrthologous(), error = function(e) list())
+        gene_meta_map <- tryCatch(plotGeneMetaOrthologous(), error = function(e) list())
+
+        selected_ids <- select_ortho_representative_plot_ids(
+            ids = ids,
+            titles_map = titles_map,
+            org_map = org_map,
+            ann_map = ann_map,
+            files_map = files_map,
+            gene_meta_map = gene_meta_map
+        )
+        if (is.null(selected_ids)) {
+            return(ids)
+        }
+        if (length(ids) > 1L && length(selected_ids) <= 1L) {
+            ids
+        } else {
+            selected_ids
+        }
+	    })
+
+	    pipRepresentativePlotIdsOrthologous <- reactive({
+		        ids <- as.character(sortedPlotIdsOrthologous() %||% integer(0))
+	        if (length(ids) == 0L) {
+	            return(character(0))
+	        }
+
+	        titles_map <- tryCatch(titlesOrthologous(), error = function(e) list())
+	        org_map <- tryCatch(organismInfoOrthologous(), error = function(e) list())
+	        ann_map <- tryCatch(annotationPathsOrthologous(), error = function(e) list())
+	        files_map <- tryCatch(fileDataOrthologous(), error = function(e) list())
+	        gene_meta_map <- tryCatch(plotGeneMetaOrthologous(), error = function(e) list())
+
+	        selected_ids <- select_ortho_representative_plot_ids(
+	            ids = ids,
+	            titles_map = titles_map,
+	            org_map = org_map,
+	            ann_map = ann_map,
+	            files_map = files_map,
+	            gene_meta_map = gene_meta_map
+	        )
+	        if (is.null(selected_ids)) {
+	            return(ids)
+	        }
 	        if (length(selected_ids) == 0L) {
 	            ids[[1]]
 	        } else {
@@ -26423,6 +26325,10 @@
     })
 
 	    output$ortho_aligned_anchor_ui <- renderUI({
+	        current_mode <- tolower(trimws(as.character(input$ortho_visual_mode %||% "compact")))
+	        if (!identical(current_mode, "aligned")) {
+	            return(NULL)
+	        }
 	        order_mode <- tolower(trimws(as.character(input$ortho_aligned_track_order %||% "similarity_chain")))
 	        ids <- as.character(alignedRepresentativePlotIdsOrthologous() %||% character(0))
 	        aligned_anchor_theme <- tolower(as.character(input$app_theme %||% "light"))
@@ -36577,9 +36483,18 @@
     })
 
     observe({
-        ids_chr <- as.character(activePlotIdsOrthologous() %||% integer(0))
-        ids_chr <- ids_chr[nzchar(ids_chr)]
-        keep_ids <- unique(c(ids_chr, get_active_orthologous_copy_ids(ids_chr)))
+        # Mirror homologous: downloads are only reachable through cards present
+        # in the DOM (admitted primary cards and hydrated isoform cards), avoiding
+        # registering ~5 handlers per collapsed transcript on every search.
+        sorted_ids <- as.character(sortedPlotIdsOrthologous() %||% integer(0))
+        inserted_ids <- as.character(orthoInsertedCardIds() %||% character(0))
+        ids_chr <- intersect(sorted_ids[nzchar(sorted_ids)], inserted_ids[nzchar(inserted_ids)])
+        hydrated_isoform_ids <- as.character(orthoHydratedIsoformIds() %||% character(0))
+        keep_ids <- unique(c(
+            ids_chr,
+            hydrated_isoform_ids[nzchar(hydrated_isoform_ids)],
+            get_active_orthologous_copy_ids(ids_chr)
+        ))
         bound_now <- as.character(isolate(orthoDownloadOutputsBound()) %||% character(0))
         remove_ids <- setdiff(bound_now, keep_ids)
         add_ids <- setdiff(keep_ids, bound_now)

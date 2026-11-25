@@ -40,6 +40,7 @@ init_plot_lifecycle_domain <- function(
     homoPlotTimingTracker_rv,
     orthoRenderedPlotIds_rv,
     orthoInsertedCardIds_rv,
+    orthoHydratedIsoformIds_rv = NULL,
     orthoFooterOutputsBound_rv,
     orthoDownloadOutputsBound_rv,
     orthoPlotTimingTracker_rv,
@@ -665,6 +666,13 @@ init_plot_lifecycle_domain <- function(
         if (!identical(inserted_now, inserted_keep)) {
             orthoInsertedCardIds_rv(inserted_keep)
         }
+        if (is.function(orthoHydratedIsoformIds_rv)) {
+            hydrated_now <- as.character(orthoHydratedIsoformIds_rv() %||% character(0))
+            hydrated_keep <- setdiff(hydrated_now, id_chr)
+            if (!identical(hydrated_now, hydrated_keep)) {
+                orthoHydratedIsoformIds_rv(hydrated_keep)
+            }
+        }
         drop_plot_timing_id_fn(orthoPlotTimingTracker_rv, id_chr)
         invisible(NULL)
     }
@@ -732,6 +740,9 @@ init_plot_lifecycle_domain <- function(
         closeObserversBoundOrthologous_rv(character())
         orthoRenderedPlotIds_rv(character())
         orthoInsertedCardIds_rv(character())
+        if (is.function(orthoHydratedIsoformIds_rv)) {
+            orthoHydratedIsoformIds_rv(character())
+        }
         orthoFooterOutputsBound_rv(character())
         orthoDownloadOutputsBound_rv(character())
         orthoPlotTimingTracker_rv(empty_plot_timing_tracker_fn())
