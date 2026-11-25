@@ -6863,131 +6863,188 @@ prune_reference_overlaps_per_query <- function(df_segments) {
         return(data.frame(stringsAsFactors = FALSE))
     }
 
-    subtract_interval_set <- function(start_bp, end_bp, covered_ranges) {
-        pending <- data.frame(start = start_bp, end = end_bp, stringsAsFactors = FALSE)
-        if (!is.data.frame(covered_ranges) || nrow(covered_ranges) == 0L) {
-            return(pending)
-        }
-        for (ii in seq_len(nrow(covered_ranges))) {
-            if (nrow(pending) == 0L) break
-            cov_s <- covered_ranges$start[[ii]]
-            cov_e <- covered_ranges$end[[ii]]
-            next_pending <- list()
-            for (jj in seq_len(nrow(pending))) {
-                cur_s <- pending$start[[jj]]
-                cur_e <- pending$end[[jj]]
-                if (cov_e < cur_s || cov_s > cur_e) {
-                    next_pending[[length(next_pending) + 1L]] <- data.frame(start = cur_s, end = cur_e, stringsAsFactors = FALSE)
-                } else {
-                    if (cov_s > cur_s) {
-                        next_pending[[length(next_pending) + 1L]] <- data.frame(start = cur_s, end = cov_s - 1L, stringsAsFactors = FALSE)
-                    }
-                    if (cov_e < cur_e) {
-                        next_pending[[length(next_pending) + 1L]] <- data.frame(start = cov_e + 1L, end = cur_e, stringsAsFactors = FALSE)
-                    }
-                }
+    groups <- split(seq_len(nrow(df_segments)), interaction(df_segments$query_plot_id, df_segments$strand, drop = TRUE))
+    piece_row_idx <- vector("list", length(groups))
+    piece_ref_s <- vector("list", length(groups))
+    piece_ref_e <- vector("list", length(groups))
+    piece_pruned <- vector("list", length(groups))
+    g_out <- 0L
+
+    for (g_idx in groups) {
+        df_group <- df_segments[g_idx, , drop = FALSE]
+        ord <- order(
+            -ifelse(is.finite(df_group$identity_pct), df_group$identity_pct, -Inf),
+            -ifelse(is.finite(df_group$score), df_group$score, -Inf),
+            -ifelse(is.finite(df_group$segment_bp), df_group$segment_bp, -Inf),
+            df_group$ref_start,
+            df_group$qry_start
+        )
+        orig_rows <- g_idx[ord]
+        ref_s_vec <- suppressWarnings(as.integer(df_segments$ref_start[orig_rows]))
+        ref_e_vec <- suppressWarnings(as.integer(df_segments$ref_end[orig_rows]))
+        n_g <- length(orig_rows)
+
+        # Maintain sorted, disjoint covered reference intervals [cov_s, cov_e]
+        cov_s <- integer(0)
+        cov_e <- integer(0)
+
+        cap <- max(16L, n_g * 2L)
+        out_r <- integer(cap)
+        out_s <- integer(cap)
+        out_e <- integer(cap)
+        out_p <- logical(cap)
+        k_out <- 0L
+
+        for (ii in seq_len(n_g)) {
+            s <- ref_s_vec[[ii]]
+            e <- ref_e_vec[[ii]]
+            if (!is.finite(s) || !is.finite(e) || e < s) next
+            n_cov <- length(cov_s)
+
+            if (n_cov == 0L) {
+                k_out <- k_out + 1L
+                out_r[[k_out]] <- orig_rows[[ii]]
+                out_s[[k_out]] <- s
+                out_e[[k_out]] <- e
+                out_p[[k_out]] <- FALSE
+                cov_s <- s
+                cov_e <- e
+                next
             }
-            pending <- if (length(next_pending) > 0L) do.call(rbind,  next_pending) else data.frame(start = numeric(0), end = numeric(0))
+
+            i_first <- findInterval(s - 1L, cov_e) + 1L
+            i_last <- findInterval(e, cov_s)
+
+            if (i_first > i_last) {
+                k_out <- k_out + 1L
+                if (k_out > length(out_r)) {
+                    new_cap <- length(out_r) * 2L
+                    length(out_r) <- new_cap; length(out_s) <- new_cap
+                    length(out_e) <- new_cap; length(out_p) <- new_cap
+                }
+                out_r[[k_out]] <- orig_rows[[ii]]
+                out_s[[k_out]] <- s
+                out_e[[k_out]] <- e
+                out_p[[k_out]] <- FALSE
+
+                ins <- i_first
+                merge_left <- (ins > 1L) && (cov_e[[ins - 1L]] >= s - 1L)
+                merge_right <- (ins <= n_cov) && (cov_s[[ins]] <= e + 1L)
+                if (merge_left && merge_right) {
+                    cov_e[[ins - 1L]] <- cov_e[[ins]]
+                    cov_s <- cov_s[-ins]
+                    cov_e <- cov_e[-ins]
+                } else if (merge_left) {
+                    cov_e[[ins - 1L]] <- e
+                } else if (merge_right) {
+                    cov_s[[ins]] <- s
+                } else {
+                    cov_s <- append(cov_s, s, after = ins - 1L)
+                    cov_e <- append(cov_e, e, after = ins - 1L)
+                }
+                next
+            }
+
+            if (i_first == i_last && cov_s[[i_first]] <= s && cov_e[[i_first]] >= e) {
+                next
+            }
+
+            cur <- s
+            for (jj in i_first:i_last) {
+                cs <- cov_s[[jj]]
+                ce <- cov_e[[jj]]
+                if (cs > cur) {
+                    k_out <- k_out + 1L
+                    if (k_out > length(out_r)) {
+                        new_cap <- length(out_r) * 2L
+                        length(out_r) <- new_cap; length(out_s) <- new_cap
+                        length(out_e) <- new_cap; length(out_p) <- new_cap
+                    }
+                    out_r[[k_out]] <- orig_rows[[ii]]
+                    out_s[[k_out]] <- cur
+                    out_e[[k_out]] <- cs - 1L
+                    out_p[[k_out]] <- TRUE
+                }
+                if (ce + 1L > cur) cur <- ce + 1L
+            }
+            if (cur <= e) {
+                k_out <- k_out + 1L
+                if (k_out > length(out_r)) {
+                    new_cap <- length(out_r) * 2L
+                    length(out_r) <- new_cap; length(out_s) <- new_cap
+                    length(out_e) <- new_cap; length(out_p) <- new_cap
+                }
+                out_r[[k_out]] <- orig_rows[[ii]]
+                out_s[[k_out]] <- cur
+                out_e[[k_out]] <- e
+                out_p[[k_out]] <- TRUE
+            }
+
+            new_s <- min(s, cov_s[[i_first]])
+            new_e <- max(e, cov_e[[i_last]])
+            l_idx <- i_first
+            r_idx <- i_last
+            if (l_idx > 1L && cov_e[[l_idx - 1L]] >= new_s - 1L) {
+                l_idx <- l_idx - 1L
+                new_s <- cov_s[[l_idx]]
+            }
+            if (r_idx < n_cov && cov_s[[r_idx + 1L]] <= new_e + 1L) {
+                r_idx <- r_idx + 1L
+                new_e <- cov_e[[r_idx]]
+            }
+            cov_s[[l_idx]] <- new_s
+            cov_e[[l_idx]] <- new_e
+            if (r_idx > l_idx) {
+                drop_idx <- (l_idx + 1L):r_idx
+                cov_s <- cov_s[-drop_idx]
+                cov_e <- cov_e[-drop_idx]
+            }
         }
-        pending
+
+        if (k_out > 0L) {
+            g_out <- g_out + 1L
+            piece_row_idx[[g_out]] <- out_r[seq_len(k_out)]
+            piece_ref_s[[g_out]] <- out_s[seq_len(k_out)]
+            piece_ref_e[[g_out]] <- out_e[seq_len(k_out)]
+            piece_pruned[[g_out]] <- out_p[seq_len(k_out)]
+        }
     }
 
-    split_segment_piece <- function(seg_row, piece_ref_start, piece_ref_end) {
-        delta_start <- as.integer(piece_ref_start - seg_row$ref_start)
-        piece_len <- as.integer(piece_ref_end - piece_ref_start + 1L)
-        piece_qry_lav_start <- as.integer(seg_row$qry_lav_start + delta_start)
-        piece_qry_lav_end <- as.integer(piece_qry_lav_start + piece_len - 1L)
-        if (identical(as.character(seg_row$strand %||% "+"), "-")) {
-            qry_plus_start <- as.integer(seg_row$qry_width - piece_qry_lav_end + 1L)
-            qry_plus_end <- as.integer(seg_row$qry_width - piece_qry_lav_start + 1L)
-        } else {
-            qry_plus_start <- piece_qry_lav_start
-            qry_plus_end <- piece_qry_lav_end
-        }
-        qry_window_start <- suppressWarnings(as.integer(seg_row$query_window_start %||% NA_integer_))
-        seg_row$ref_start <- as.numeric(piece_ref_start)
-        seg_row$ref_end <- as.numeric(piece_ref_end)
-        seg_row$qry_lav_start <- as.integer(piece_qry_lav_start)
-        seg_row$qry_lav_end <- as.integer(piece_qry_lav_end)
-        seg_row$qry_start <- as.numeric(qry_window_start + min(qry_plus_start, qry_plus_end) - 1L)
-        seg_row$qry_end <- as.numeric(qry_window_start + max(qry_plus_start, qry_plus_end) - 1L)
-        seg_row$segment_bp <- as.integer(piece_len)
-        seg_row
-    }
-
-    iranges_ok <- requireNamespace("IRanges", quietly = TRUE)
-    out_rows <- list()
-    out_idx <- 0L
-    split(df_segments, interaction(df_segments$query_plot_id, df_segments$strand, drop = TRUE)) |>
-        lapply(function(df_group) {
-            df_ord <- df_group[order(
-                -ifelse(is.finite(df_group$identity_pct), df_group$identity_pct, -Inf),
-                -ifelse(is.finite(df_group$score), df_group$score, -Inf),
-                -ifelse(is.finite(df_group$segment_bp), df_group$segment_bp, -Inf),
-                df_group$ref_start,
-                df_group$qry_start
-            ), , drop = FALSE]
-            covered <- if (iranges_ok) IRanges::IRanges() else data.frame(start = numeric(0), end = numeric(0), stringsAsFactors = FALSE)
-            for (ii in seq_len(nrow(df_ord))) {
-                seg <- df_ord[ii, , drop = FALSE]
-                uncovered <- if (iranges_ok) {
-                    seg_ir <- IRanges::IRanges(
-                        start = as.integer(seg$ref_start[[1]]),
-                        end = as.integer(seg$ref_end[[1]])
-                    )
-                    uncovered_ir <- suppressWarnings(IRanges::setdiff(seg_ir, covered))
-                    if (length(uncovered_ir) == 0L) {
-                        data.frame(start = numeric(0), end = numeric(0), stringsAsFactors = FALSE)
-                    } else {
-                        data.frame(
-                            start = IRanges::start(uncovered_ir),
-                            end = IRanges::end(uncovered_ir),
-                            stringsAsFactors = FALSE
-                        )
-                    }
-                } else {
-                    subtract_interval_set(
-                        start_bp = as.integer(seg$ref_start[[1]]),
-                        end_bp = as.integer(seg$ref_end[[1]]),
-                        covered_ranges = covered
-                    )
-                }
-                if (!is.data.frame(uncovered) || nrow(uncovered) == 0L) {
-                    next
-                }
-                for (jj in seq_len(nrow(uncovered))) {
-                    piece <- split_segment_piece(seg, uncovered$start[[jj]], uncovered$end[[jj]])
-                    piece$is_pruned <- as.logical(
-                        uncovered$start[[jj]] != as.integer(seg$ref_start[[1]]) ||
-                            uncovered$end[[jj]] != as.integer(seg$ref_end[[1]])
-                    )
-                    out_idx <<- out_idx + 1L
-                    out_rows[[out_idx]] <<- piece
-                }
-                if (iranges_ok) {
-                    covered <- suppressWarnings(IRanges::reduce(c(
-                        covered,
-                        IRanges::IRanges(start = uncovered$start, end = uncovered$end)
-                    )))
-                } else {
-                    covered <- rbind(
-                        covered,
-                        data.frame(
-                            start = uncovered$start,
-                            end = uncovered$end,
-                            stringsAsFactors = FALSE
-                        )
-                    )
-                    covered <- covered[order(covered$start, covered$end), , drop = FALSE]
-                }
-            }
-            NULL
-        })
-
-    out_df <- do.call(rbind,  out_rows)
-    if (!is.data.frame(out_df) || nrow(out_df) == 0L) {
+    if (g_out == 0L) {
         return(data.frame(stringsAsFactors = FALSE))
     }
+    all_rows <- unlist(piece_row_idx[seq_len(g_out)], use.names = FALSE)
+    if (length(all_rows) == 0L) {
+        return(data.frame(stringsAsFactors = FALSE))
+    }
+    p_ref_s <- unlist(piece_ref_s[seq_len(g_out)], use.names = FALSE)
+    p_ref_e <- unlist(piece_ref_e[seq_len(g_out)], use.names = FALSE)
+    p_pruned <- unlist(piece_pruned[seq_len(g_out)], use.names = FALSE)
+
+    out_df <- df_segments[all_rows, , drop = FALSE]
+    delta_start <- as.integer(p_ref_s - out_df$ref_start)
+    piece_len <- as.integer(p_ref_e - p_ref_s + 1L)
+    piece_qry_lav_start <- as.integer(out_df$qry_lav_start + delta_start)
+    piece_qry_lav_end <- as.integer(piece_qry_lav_start + piece_len - 1L)
+    strand_col <- if ("strand" %in% names(out_df)) as.character(out_df$strand) else rep("+", nrow(out_df))
+    is_minus <- !is.na(strand_col) & strand_col == "-"
+    qry_plus_start <- ifelse(is_minus, as.integer(out_df$qry_width - piece_qry_lav_end + 1L), piece_qry_lav_start)
+    qry_plus_end <- ifelse(is_minus, as.integer(out_df$qry_width - piece_qry_lav_start + 1L), piece_qry_lav_end)
+    qry_window_start <- if ("query_window_start" %in% names(out_df)) {
+        suppressWarnings(as.integer(out_df$query_window_start))
+    } else {
+        rep(NA_integer_, nrow(out_df))
+    }
+
+    out_df$ref_start <- as.numeric(p_ref_s)
+    out_df$ref_end <- as.numeric(p_ref_e)
+    out_df$qry_lav_start <- as.integer(piece_qry_lav_start)
+    out_df$qry_lav_end <- as.integer(piece_qry_lav_end)
+    out_df$qry_start <- as.numeric(qry_window_start + pmin(qry_plus_start, qry_plus_end) - 1L)
+    out_df$qry_end <- as.numeric(qry_window_start + pmax(qry_plus_start, qry_plus_end) - 1L)
+    out_df$segment_bp <- as.integer(piece_len)
+    out_df$is_pruned <- as.logical(p_pruned)
+
     out_df[order(out_df$query_plot_id, out_df$strand, out_df$ref_start, out_df$qry_start), , drop = FALSE]
 }
 

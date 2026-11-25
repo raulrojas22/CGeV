@@ -2135,58 +2135,98 @@
             df_blocks$qry_axis_s
         )
         df_ord <- df_blocks[ord, , drop = FALSE]
-        keep <- logical(nrow(df_ord))
-        kept_ranges <- list()
-        for (ii in seq_len(nrow(df_ord))) {
-            cur <- df_ord[ii, , drop = FALSE]
-            cur_ref_len <- max(1, as.numeric(cur$ref_e) - as.numeric(cur$ref_s) + 1)
-            cur_qry_len <- max(1, as.numeric(cur$qry_axis_e) - as.numeric(cur$qry_axis_s) + 1)
-            cur_identity <- suppressWarnings(as.numeric(cur$identity_num))
-            cur_align <- suppressWarnings(as.numeric(cur$align_num))
-            cur_score <- suppressWarnings(as.numeric(cur$score_num))
-            cur_strand <- trimws(as.character(cur$strand_state %||% "forward"))
-            is_shadowed <- FALSE
-            if (length(kept_ranges) > 0L) {
-                for (kr in kept_ranges) {
-                    if (!identical(cur_strand, kr$strand)) {
-                        next
-                    }
-                    ref_ov <- max(0, min(as.numeric(cur$ref_e), kr$ref_e) - max(as.numeric(cur$ref_s), kr$ref_s) + 1)
-                    qry_ov <- max(0, min(as.numeric(cur$qry_axis_e), kr$qry_e) - max(as.numeric(cur$qry_axis_s), kr$qry_s) + 1)
-                    ref_cover <- ref_ov / cur_ref_len
-                    qry_cover <- qry_ov / cur_qry_len
-                    stronger_identity <- is.finite(kr$identity) &&
-                        (!is.finite(cur_identity) || kr$identity >= (cur_identity - identity_slack))
-                    stronger_support <- (
-                        (is.finite(kr$align) && !is.finite(cur_align)) ||
-                        (is.finite(kr$align) && is.finite(cur_align) && kr$align >= cur_align) ||
-                        (is.finite(kr$score) && is.finite(cur_score) && kr$score >= cur_score)
-                    )
-                    cover_ok <- ref_cover >= containment_threshold &&
-                        (
-                            !isTRUE(require_query_containment) ||
-                                qry_cover >= containment_threshold
-                        )
-                    if (cover_ok &&
-                        stronger_identity &&
-                        stronger_support) {
-                        is_shadowed <- TRUE
-                        break
+        n <- nrow(df_ord)
+
+        ref_s <- as.numeric(df_ord$ref_s)
+        ref_e <- as.numeric(df_ord$ref_e)
+        qry_s <- as.numeric(df_ord$qry_axis_s)
+        qry_e <- as.numeric(df_ord$qry_axis_e)
+        ref_len <- pmax(1, ref_e - ref_s + 1)
+        qry_len <- pmax(1, qry_e - qry_s + 1)
+        id_num <- suppressWarnings(as.numeric(df_ord$identity_num))
+        al_num <- suppressWarnings(as.numeric(df_ord$align_num))
+        sc_num <- suppressWarnings(as.numeric(df_ord$score_num))
+        id_fin <- is.finite(id_num)
+        al_fin <- is.finite(al_num)
+        sc_fin <- is.finite(sc_num)
+        strand_vec <- trimws(as.character(df_ord$strand_state %||% rep("forward", n)))
+
+        keep <- logical(n)
+        req_qry <- isTRUE(require_query_containment)
+        strand_groups <- split(seq_len(n), strand_vec)
+        for (g_idx in strand_groups) {
+            gn <- length(g_idx)
+            if (gn == 1L) {
+                keep[[g_idx[[1L]]]] <- TRUE
+                next
+            }
+            k_ref_s <- numeric(gn)
+            k_ref_e <- numeric(gn)
+            k_qry_s <- numeric(gn)
+            k_qry_e <- numeric(gn)
+            k_id <- numeric(gn)
+            k_al <- numeric(gn)
+            k_sc <- numeric(gn)
+            k_id_fin <- logical(gn)
+            k_al_fin <- logical(gn)
+            k_sc_fin <- logical(gn)
+            k_n <- 0L
+
+            for (ii in g_idx) {
+                is_shadowed <- FALSE
+                if (k_n > 0L) {
+                    kk <- seq_len(k_n)
+                    c_rs <- ref_s[[ii]]
+                    c_re <- ref_e[[ii]]
+                    ref_ov <- pmin(c_re, k_ref_e[kk]) - pmax(c_rs, k_ref_s[kk]) + 1
+                    ref_ok <- ref_ov > 0 & (ref_ov / ref_len[[ii]]) >= containment_threshold
+                    if (any(ref_ok)) {
+                        cand <- kk[ref_ok]
+                        if (req_qry) {
+                            c_qs <- qry_s[[ii]]
+                            c_qe <- qry_e[[ii]]
+                            qry_ov <- pmin(c_qe, k_qry_e[cand]) - pmax(c_qs, k_qry_s[cand]) + 1
+                            qry_ok <- qry_ov > 0 & (qry_ov / qry_len[[ii]]) >= containment_threshold
+                            cand <- cand[qry_ok]
+                        }
+                        if (length(cand) > 0L) {
+                            strong_id <- if (id_fin[[ii]]) {
+                                k_id_fin[cand] & (k_id[cand] >= (id_num[[ii]] - identity_slack))
+                            } else {
+                                k_id_fin[cand]
+                            }
+                            if (any(strong_id)) {
+                                cand <- cand[strong_id]
+                                c_al_f <- al_fin[[ii]]
+                                c_sc_f <- sc_fin[[ii]]
+                                strong_sup <- if (c_al_f) {
+                                    (k_al_fin[cand] & (k_al[cand] >= al_num[[ii]])) |
+                                        (c_sc_f & k_sc_fin[cand] & (k_sc[cand] >= sc_num[[ii]]))
+                                } else {
+                                    k_al_fin[cand] |
+                                        (c_sc_f & k_sc_fin[cand] & (k_sc[cand] >= sc_num[[ii]]))
+                                }
+                                if (any(strong_sup)) {
+                                    is_shadowed <- TRUE
+                                }
+                            }
+                        }
                     }
                 }
-            }
-            if (!is_shadowed) {
-                keep[ii] <- TRUE
-                kept_ranges[[length(kept_ranges) + 1L]] <- list(
-                    ref_s = as.numeric(cur$ref_s),
-                    ref_e = as.numeric(cur$ref_e),
-                    qry_s = as.numeric(cur$qry_axis_s),
-                    qry_e = as.numeric(cur$qry_axis_e),
-                    strand = cur_strand,
-                    identity = cur_identity,
-                    align = cur_align,
-                    score = cur_score
-                )
+                if (!is_shadowed) {
+                    keep[[ii]] <- TRUE
+                    k_n <- k_n + 1L
+                    k_ref_s[[k_n]] <- ref_s[[ii]]
+                    k_ref_e[[k_n]] <- ref_e[[ii]]
+                    k_qry_s[[k_n]] <- qry_s[[ii]]
+                    k_qry_e[[k_n]] <- qry_e[[ii]]
+                    k_id[[k_n]] <- id_num[[ii]]
+                    k_al[[k_n]] <- al_num[[ii]]
+                    k_sc[[k_n]] <- sc_num[[ii]]
+                    k_id_fin[[k_n]] <- id_fin[[ii]]
+                    k_al_fin[[k_n]] <- al_fin[[ii]]
+                    k_sc_fin[[k_n]] <- sc_fin[[ii]]
+                }
             }
         }
         df_keep <- df_ord[keep, , drop = FALSE]
@@ -2217,55 +2257,80 @@
             ref_end
         )
         df_ord <- df_blocks[ord, , drop = FALSE]
+        n <- nrow(df_ord)
         ref_start <- ref_start[ord]
         ref_end <- ref_end[ord]
+        ref_len <- pmax(1, ref_end - ref_start + 1)
         identity_num <- identity_num[ord]
         align_num <- align_num[ord]
         score_num <- score_num[ord]
-        strand_state <- trimws(as.character(df_ord$strand_state %||% "forward"))
-        keep <- logical(nrow(df_ord))
-        kept_ranges <- list()
-        for (ii in seq_len(nrow(df_ord))) {
-            cur_start <- ref_start[[ii]]
-            cur_end <- ref_end[[ii]]
-            cur_len <- max(1, cur_end - cur_start + 1)
-            cur_identity <- identity_num[[ii]]
-            cur_align <- align_num[[ii]]
-            cur_score <- score_num[[ii]]
-            cur_strand <- strand_state[[ii]]
-            is_shadowed <- FALSE
-            if (length(kept_ranges) > 0L) {
-                for (kr in kept_ranges) {
-                    if (isTRUE(respect_strand) && !identical(cur_strand, kr$strand)) {
-                        next
-                    }
-                    ref_ov <- max(0, min(cur_end, kr$ref_e) - max(cur_start, kr$ref_s) + 1)
-                    ref_cover <- ref_ov / cur_len
-                    stronger_identity <- is.finite(kr$identity) &&
-                        (!is.finite(cur_identity) || kr$identity >= (cur_identity - identity_slack))
-                    stronger_support <- (
-                        (is.finite(kr$align) && !is.finite(cur_align)) ||
-                        (is.finite(kr$align) && is.finite(cur_align) && kr$align >= cur_align) ||
-                        (is.finite(kr$score) && is.finite(cur_score) && kr$score >= cur_score)
-                    )
-                    if (ref_cover >= containment_threshold &&
-                        stronger_identity &&
-                        stronger_support) {
-                        is_shadowed <- TRUE
-                        break
+        id_fin <- is.finite(identity_num)
+        al_fin <- is.finite(align_num)
+        sc_fin <- is.finite(score_num)
+        strand_state <- trimws(as.character(df_ord$strand_state %||% rep("forward", n)))
+
+        keep <- logical(n)
+        groups <- if (isTRUE(respect_strand)) split(seq_len(n), strand_state) else list(seq_len(n))
+        for (g_idx in groups) {
+            gn <- length(g_idx)
+            if (gn == 1L) {
+                keep[[g_idx[[1L]]]] <- TRUE
+                next
+            }
+            k_ref_s <- numeric(gn)
+            k_ref_e <- numeric(gn)
+            k_id <- numeric(gn)
+            k_al <- numeric(gn)
+            k_sc <- numeric(gn)
+            k_id_fin <- logical(gn)
+            k_al_fin <- logical(gn)
+            k_sc_fin <- logical(gn)
+            k_n <- 0L
+
+            for (ii in g_idx) {
+                is_shadowed <- FALSE
+                if (k_n > 0L) {
+                    kk <- seq_len(k_n)
+                    c_rs <- ref_start[[ii]]
+                    c_re <- ref_end[[ii]]
+                    ref_ov <- pmin(c_re, k_ref_e[kk]) - pmax(c_rs, k_ref_s[kk]) + 1
+                    ref_ok <- ref_ov > 0 & (ref_ov / ref_len[[ii]]) >= containment_threshold
+                    if (any(ref_ok)) {
+                        cand <- kk[ref_ok]
+                        strong_id <- if (id_fin[[ii]]) {
+                            k_id_fin[cand] & (k_id[cand] >= (identity_num[[ii]] - identity_slack))
+                        } else {
+                            k_id_fin[cand]
+                        }
+                        if (any(strong_id)) {
+                            cand <- cand[strong_id]
+                            c_al_f <- al_fin[[ii]]
+                            c_sc_f <- sc_fin[[ii]]
+                            strong_sup <- if (c_al_f) {
+                                (k_al_fin[cand] & (k_al[cand] >= align_num[[ii]])) |
+                                    (c_sc_f & k_sc_fin[cand] & (k_sc[cand] >= score_num[[ii]]))
+                            } else {
+                                k_al_fin[cand] |
+                                    (c_sc_f & k_sc_fin[cand] & (k_sc[cand] >= score_num[[ii]]))
+                            }
+                            if (any(strong_sup)) {
+                                is_shadowed <- TRUE
+                            }
+                        }
                     }
                 }
-            }
-            if (!is_shadowed) {
-                keep[[ii]] <- TRUE
-                kept_ranges[[length(kept_ranges) + 1L]] <- list(
-                    ref_s = cur_start,
-                    ref_e = cur_end,
-                    strand = cur_strand,
-                    identity = cur_identity,
-                    align = cur_align,
-                    score = cur_score
-                )
+                if (!is_shadowed) {
+                    keep[[ii]] <- TRUE
+                    k_n <- k_n + 1L
+                    k_ref_s[[k_n]] <- ref_start[[ii]]
+                    k_ref_e[[k_n]] <- ref_end[[ii]]
+                    k_id[[k_n]] <- identity_num[[ii]]
+                    k_al[[k_n]] <- align_num[[ii]]
+                    k_sc[[k_n]] <- score_num[[ii]]
+                    k_id_fin[[k_n]] <- id_fin[[ii]]
+                    k_al_fin[[k_n]] <- al_fin[[ii]]
+                    k_sc_fin[[k_n]] <- sc_fin[[ii]]
+                }
             }
         }
         df_keep <- df_ord[keep, , drop = FALSE]
