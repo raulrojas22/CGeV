@@ -1982,7 +1982,7 @@ fluidPage(
           if (msg.data) { console.table(msg.data); }
         });
       ")),
-      tags$link(rel = "shortcut icon", type = "image/x-icon", href = versioned_asset_path("favicon.ico?v=2")),
+      tags$link(rel = "icon", type = "image/x-icon", href = versioned_asset_path("icons/cgev-favicon.ico")),
       tags$script(HTML("
       Shiny.addCustomMessageHandler('force_refresh_picker', function(message) {
         var ids = (message && message.ids) ? message.ids : [];

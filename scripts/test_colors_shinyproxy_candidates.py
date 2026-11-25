@@ -66,7 +66,10 @@ expected_application = APPLICATION.replace(
     '        APP_ORTHO_REQUIRE_VERIFIED_ORTHOLOGY: "0"\n',
 )
 expected_application = expected_application.replace(
-    "    - id: cgv\n", '    - id: cgv\n      container-cmd: ["bash", "/app/deploy/docker/run-app.sh"]\n'
+    "    - id: cgv\n",
+    "    - id: cgv\n"
+    "      favicon-path: /opt/shinyproxy/cgev-favicon.ico\n"
+    '      container-cmd: ["bash", "/app/deploy/docker/run-app.sh"]\n',
 )
 assert application_candidate == expected_application
 assert '        APP_ASSET_VERSION: "${APP_ASSET_VERSION:}"\n' in application_candidate
@@ -78,6 +81,10 @@ assert MODULE.build_application_candidate(application_candidate) == application_
 
 compose_candidate = MODULE.build_compose_candidate(COMPOSE)
 expected_compose = COMPOSE.replace(
+    "    volumes:\n",
+    "    volumes:\n      - ./www/icons/cgev-favicon.ico:/opt/shinyproxy/cgev-favicon.ico:ro\n",
+    1,
+).replace(
     "    environment:\n      KEEP_COMPOSE",
     "    environment:\n"
     '      APP_ASSET_VERSION: "${APP_ASSET_VERSION:-}"\n'
@@ -93,6 +100,13 @@ assert '      APP_ORTHO_REQUIRE_VERIFIED_ORTHOLOGY: "0"\n' in compose_candidate
 assert '      KEEP_COMPOSE: "unchanged"\n' in compose_candidate
 assert '      APP_ASSET_VERSION: "worker-value-is-unrelated"\n' in compose_candidate
 assert MODULE.build_compose_candidate(compose_candidate) == compose_candidate
+
+compose_without_volumes = COMPOSE.replace(
+    "    volumes:\n      - ./application.yml:/opt/shinyproxy/application.yml:ro\n", ""
+)
+compose_with_new_volumes = MODULE.build_compose_candidate(compose_without_volumes)
+assert "    volumes:\n      - ./www/icons/cgev-favicon.ico:/opt/shinyproxy/cgev-favicon.ico:ro\n" in compose_with_new_volumes
+assert MODULE.build_compose_candidate(compose_with_new_volumes) == compose_with_new_volumes
 
 existing_application = application_candidate.replace(
     'APP_ASSET_VERSION: "${APP_ASSET_VERSION:}"', 'APP_ASSET_VERSION: "old"'
@@ -148,6 +162,12 @@ def rejected(builder, text: str, expected: str) -> None:
     else:
         raise AssertionError(f"unsafe input was accepted; expected {expected!r}")
 
+
+rejected(
+    MODULE.build_compose_candidate,
+    compose_candidate.replace("./www/icons/cgev-favicon.ico", "./legacy.ico"),
+    "conflicting shinyproxy favicon mount",
+)
 
 command_line = '      container-cmd: ["bash", "/app/deploy/docker/run-app.sh"]\n'
 legacy_application = application_candidate.replace("/app/deploy/docker/run-app.sh", "/app/docker/run-app.sh")

@@ -52,6 +52,8 @@ def runtime_env_values(settings: Iterable[str]) -> tuple[tuple[str, str], ...]:
 
 ORTHOLOGY_POLICY_KEY = "APP_ORTHO_REQUIRE_VERIFIED_ORTHOLOGY"
 ENV_FILE_MOUNT_RE = re.compile(r"(?<![A-Za-z0-9_.])\.env(?![A-Za-z0-9_.-])")
+FAVICON_PATH = "/opt/shinyproxy/cgev-favicon.ico"
+FAVICON_MOUNT = f"./www/icons/cgev-favicon.ico:{FAVICON_PATH}:ro"
 
 
 class CandidateError(ValueError):
@@ -379,13 +381,20 @@ def build_application_candidate(
         if len(in_spec) != len(in_mapping):
             raise CandidateError(f"application.yml: {key} is outside cgv container-env")
 
+    candidate = _upsert_mapping(
+        lines,
+        anchor=anchor,
+        end=end,
+        values=values,
+        label="application.yml cgv container-env",
+    )
     return "".join(
         _upsert_mapping(
-            lines,
-            anchor=anchor,
-            end=end,
-            values=values,
-            label="application.yml cgv container-env",
+            candidate,
+            anchor=spec,
+            end=spec_end + len(candidate) - len(lines),
+            values=(("favicon-path", FAVICON_PATH),),
+            label="application.yml cgv spec",
         )
     )
 
@@ -433,6 +442,7 @@ def build_compose_candidate(text: str, orthology_policy: str = "0") -> str:
     ]
     if len(volume_keys) > 1:
         raise CandidateError("compose.yml: duplicate shinyproxy volumes mapping")
+    favicon_mount = f"- {FAVICON_MOUNT}"
     if volume_keys:
         volume = volume_keys[0]
         volume_match = _key_pattern("volumes").match(_body(lines[volume]))
@@ -441,6 +451,7 @@ def build_compose_candidate(text: str, orthology_policy: str = "0") -> str:
         if remainder and not remainder.startswith("#"):
             raise CandidateError("compose.yml: inline or aliased shinyproxy volumes are not accepted")
         volume_end = _block_end(lines, volume, _indent(lines[volume]))
+        favicon_mounts = []
         for index in range(volume + 1, volume_end):
             if not _active(lines[index]):
                 continue
@@ -449,6 +460,24 @@ def build_compose_candidate(text: str, orthology_policy: str = "0") -> str:
                 raise CandidateError("compose.yml: a shinyproxy cgv.env mount is not accepted")
             if ENV_FILE_MOUNT_RE.search(volume_line):
                 raise CandidateError("compose.yml: a shinyproxy .env mount is not accepted")
+            if FAVICON_PATH in volume_line:
+                favicon_mounts.append(volume_line.strip())
+        if favicon_mounts and favicon_mounts != [favicon_mount]:
+            raise CandidateError("compose.yml: conflicting shinyproxy favicon mount")
+        if not favicon_mounts:
+            mount_indent = _direct_indent(lines, volume + 1, volume_end, "shinyproxy volumes")
+            newline = _ending(lines[volume])
+            if not newline:
+                raise CandidateError("compose.yml: volumes has no line ending")
+            lines.insert(volume + 1, " " * mount_indent + favicon_mount + newline)
+            service_end += 1
+    else:
+        newline = _ending(lines[service])
+        lines[service + 1 : service + 1] = [
+            " " * child_indent + "volumes:" + newline,
+            " " * (child_indent + 2) + favicon_mount + newline,
+        ]
+        service_end += 2
 
     environments = _mapping_anchor_matches(
         lines,

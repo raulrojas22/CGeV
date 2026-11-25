@@ -19,6 +19,7 @@ proxy:
   specs:
     - id: cgv
       display-name: CGeV - Comparative Gene Viewer
+      favicon-path: /opt/shinyproxy/cgev-favicon.ico
       description: Interactive Shiny app for ortholog analysis, GO enrichment, and genome comparison
       container-image: ${CGV_IMAGE:cgv:1.0.0}
       container-cmd: ["bash", "/app/deploy/docker/run-app.sh"]

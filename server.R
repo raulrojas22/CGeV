@@ -20694,7 +20694,7 @@
     orthoSearchObserverRef(ortho_search_obs)
 
     # ── Smart Database Links Builder ──────────────────────────────────────────────
-    build_db_links_ui <- function(plot_data, gene_label, org_name, kingdom = "", plot_id = "", plot_context = "", chromosome = "", annotation_path = "", prefix_ui = NULL) {
+    build_db_links_ui <- function(plot_data, gene_label, org_name, kingdom = "", plot_id = "", plot_context = "", chromosome = "", annotation_path = "", prefix_ui = NULL, gene_meta = NULL) {
         # --- Helper: clean organism name for external DB searches ---
         # Ensembl/UniProt don't recognise "ssp." / "subsp." qualifiers
         clean_org <- function(nm) {
@@ -20717,6 +20717,7 @@
         ncbi_gene_id <- NULL
         gff_gene_symbol <- NULL
         gff_gene_synonyms <- character(0)
+        gff_gene_attributes <- ""
         protein_product <- NULL
 
         if (!is.null(plot_data) && nrow(plot_data) > 0) {
@@ -20733,6 +20734,7 @@
             # 2) Extract the gene= symbol from the gene row (the canonical symbol in the annotation)
             gene_row_idx <- which(tolower(trimws(as.character(plot_data$V3))) == "gene")
             if (length(gene_row_idx) > 0) {
+                gff_gene_attributes <- attrs[gene_row_idx[1]]
                 gene_attr_dec <- attrs_decoded[gene_row_idx[1]]
                 sym_match <- stringr::str_match(gene_attr_dec, "(?:^|;)gene=([^;]+)")
                 if (!is.na(sym_match[1, 2])) {
@@ -20780,33 +20782,8 @@
             )
         }
 
-        # --- Build Ensembl URL (kingdom-aware) ---
         kingdom_lc <- tolower(trimws(as.character(kingdom %||% "")))
-        ensembl_base <- if (kingdom_lc %in% c("plantae", "plants")) {
-            "https://plants.ensembl.org"
-        } else if (kingdom_lc %in% c("fungi")) {
-            "https://fungi.ensembl.org"
-        } else if (kingdom_lc %in% c("protista", "protists")) {
-            "https://protists.ensembl.org"
-        } else if (kingdom_lc %in% c("metazoa")) {
-            "https://metazoa.ensembl.org"
-        } else if (kingdom_lc %in% c("bacteria", "prokaryota")) {
-            "https://bacteria.ensembl.org"
-        } else {
-            "https://www.ensembl.org"
-        }
-        # Ensembl works best with the NCBI GeneID (precise cross-reference) + organism name
-        if (!is.null(ncbi_gene_id) && nzchar(ncbi_gene_id)) {
-            ensembl_query <- if (nzchar(org_clean)) paste0(ncbi_gene_id, " ", org_clean) else ncbi_gene_id
-        } else {
-            # Fallback: use a clean synonym (no semicolons) or cleaned gene name
-            ensembl_gene <- if (length(gff_gene_synonyms) > 0) gff_gene_synonyms[1] else search_gene
-            ensembl_query <- if (nzchar(org_clean)) paste0(ensembl_gene, " ", org_clean) else ensembl_gene
-        }
-        ensembl_url <- sprintf(
-            "%s/Multi/Search/Results?q=%s", ensembl_base,
-            utils::URLencode(ensembl_query, reserved = TRUE)
-        )
+        ensembl_link <- build_ensembl_gene_link(search_gene, org_name, kingdom_lc, gff_gene_attributes, gene_meta)
 
         # UniProt query: use gene symbol/synonym + protein product + organism
         # Prefer synonyms without semicolons for gene name search
@@ -20894,8 +20871,9 @@
                 title = if (!is.null(ncbi_gene_id)) paste0("NCBI GeneID: ", ncbi_gene_id) else "Search in NCBI Gene", "NCBI"
             ),
             tags$a(
-                href = ensembl_url, target = "_blank", class = "db-link-badge db-link-ensembl",
-                title = paste0("Search in ", ensembl_label), ensembl_label
+                href = ensembl_link$url, target = "_blank", class = "db-link-badge db-link-ensembl",
+                title = if (ensembl_link$direct) paste0("View gene in ", ensembl_label) else paste0("Search in the ", ensembl_label, " archive"),
+                ensembl_label
             ),
             tags$a(
                 href = uniprot_url, target = "_blank", class = "db-link-badge db-link-uniprot",
@@ -21167,7 +21145,7 @@
             kingdom = org_kingdom, plot_id = id_chr,
             plot_context = "homologous", chromosome = chr_title,
             annotation_path = ann_path,
-            prefix_ui = NULL
+            gene_meta = gene_meta_card
         )
         total_tx_card     <- as.integer(gene_meta_card$total_transcripts %||% 1L)
         if (!is.finite(total_tx_card) || total_tx_card < 1L) total_tx_card <- 1L
@@ -24304,7 +24282,7 @@
             kingdom = org_kingdom, plot_id = id_chr,
             plot_context = "orthologous", chromosome = chr_title,
             annotation_path = ann_path,
-            prefix_ui = NULL
+            gene_meta = gene_meta_card
         )
         # ── Shared helper: compact transcript card header ───────────────────────
         make_tx_header_ortho <- function(badge_ui, bg_col = "#E7E7E8", fg_col = "black") {
