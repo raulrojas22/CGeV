@@ -6305,19 +6305,6 @@ parse_lastz_cigarx_segments <- function(df_blocks,
         width <- end_bp - start_bp + 1L
         if (!is.finite(width) || width < 1L) NA_integer_ else as.integer(width)
     }
-    parse_ops <- function(cigar_txt) {
-        cigar_txt <- toupper(gsub("\\s+", "", trimws(as.character(cigar_txt %||% ""))))
-        if (!nzchar(cigar_txt)) return(NULL)
-        match_obj <- gregexpr("[0-9]*[=XID]", cigar_txt, perl = TRUE)[[1L]]
-        if (length(match_obj) == 0L || identical(match_obj[[1L]], -1L)) return(NULL)
-        tokens <- regmatches(cigar_txt, list(match_obj))[[1L]]
-        if (!identical(paste(tokens, collapse = ""), cigar_txt)) return(NULL)
-        ops <- substring(tokens, nchar(tokens), nchar(tokens))
-        len_txt <- substring(tokens, 1L, pmax(0L, nchar(tokens) - 1L))
-        lens <- suppressWarnings(as.integer(ifelse(nzchar(len_txt), len_txt, "1")))
-        if (any(!is.finite(lens)) || any(lens < 1L)) return(NULL)
-        data.frame(op = ops, len = lens, stringsAsFactors = FALSE)
-    }
 
     ref_window_start <- suppressWarnings(as.integer((reference_ctx %||% list())$window_start %||% 1L))
     query_window_start <- suppressWarnings(as.integer((query_ctx %||% list())$window_start %||% 1L))
@@ -6325,110 +6312,170 @@ parse_lastz_cigarx_segments <- function(df_blocks,
     if (!is.finite(query_window_start)) query_window_start <- 1L
     ref_width <- ctx_width(reference_ctx)
     qry_width <- ctx_width(query_ctx)
-    out_rows <- list()
 
-    for (alignment_idx in seq_len(nrow(df_blocks))) {
-        block <- df_blocks[alignment_idx, , drop = FALSE]
-        ops <- parse_ops(block$cigarx[[1L]])
-        if (!is.data.frame(ops) || nrow(ops) == 0L) next
+    ref_plot_id_val <- as.character((reference_ctx %||% list())$plot_id %||% "")
+    query_plot_id_val <- as.character((query_ctx %||% list())$plot_id %||% "")
+    ref_seqid_val <- as.character((reference_ctx %||% list())$seqid %||% "")
+    query_seqid_val <- as.character((query_ctx %||% list())$seqid %||% "")
 
-        ref_cursor <- suppressWarnings(as.integer(block$start1[[1L]]))
-        qry_low <- suppressWarnings(as.integer(min(block$start2_pos[[1L]], block$end2_pos[[1L]], na.rm = TRUE)))
-        qry_high <- suppressWarnings(as.integer(max(block$start2_pos[[1L]], block$end2_pos[[1L]], na.rm = TRUE)))
-        strand_txt <- if (identical(trimws(as.character(block$strand2[[1L]] %||% "+")), "-")) "-" else "+"
-        qry_direction <- if (identical(strand_txt, "-")) -1L else 1L
-        qry_cursor <- if (identical(strand_txt, "-")) qry_high else qry_low
-        if (!all(is.finite(c(ref_cursor, qry_cursor)))) next
-
-        segment_rank <- 0L
-        segment_ref_start <- NA_integer_
-        segment_qry_path_start <- NA_integer_
-        segment_matches <- 0L
-        segment_mismatches <- 0L
-
-        flush_segment <- function() {
-            segment_bp <- as.integer(segment_matches + segment_mismatches)
-            if (!is.finite(segment_ref_start) || !is.finite(segment_qry_path_start) || segment_bp < 1L) {
-                return(invisible(NULL))
-            }
-            segment_rank <<- segment_rank + 1L
-            ref_local_end <- as.integer(segment_ref_start + segment_bp - 1L)
-            qry_path_end <- as.integer(segment_qry_path_start + qry_direction * (segment_bp - 1L))
-            qry_plus_start <- min(segment_qry_path_start, qry_path_end)
-            qry_plus_end <- max(segment_qry_path_start, qry_path_end)
-            if (identical(strand_txt, "-") && is.finite(qry_width)) {
-                qry_axis_start <- as.integer(qry_width - qry_plus_end + 1L)
-                qry_axis_end <- as.integer(qry_width - qry_plus_start + 1L)
-            } else {
-                qry_axis_start <- as.integer(qry_plus_start)
-                qry_axis_end <- as.integer(qry_plus_end)
-            }
-            identity_pct <- 100 * as.numeric(segment_matches) / as.numeric(segment_bp)
-            out_rows[[length(out_rows) + 1L]] <<- data.frame(
-                ref_plot_id = as.character((reference_ctx %||% list())$plot_id %||% ""),
-                query_plot_id = as.character((query_ctx %||% list())$plot_id %||% ""),
-                ref_seqid = as.character((reference_ctx %||% list())$seqid %||% ""),
-                query_seqid = as.character((query_ctx %||% list())$seqid %||% ""),
-                ref_start = as.numeric(ref_window_start + segment_ref_start - 1L),
-                ref_end = as.numeric(ref_window_start + ref_local_end - 1L),
-                qry_start = as.numeric(query_window_start + qry_plus_start - 1L),
-                qry_end = as.numeric(query_window_start + qry_plus_end - 1L),
-                ref_local_start = as.integer(segment_ref_start),
-                ref_local_end = as.integer(ref_local_end),
-                qry_lav_start = as.integer(qry_axis_start),
-                qry_lav_end = as.integer(qry_axis_end),
-                strand = strand_txt,
-                identity_pct = as.numeric(identity_pct),
-                segment_bp = segment_bp,
-                alignment_id = as.integer(alignment_idx),
-                segment_rank = as.integer(segment_rank),
-                score = suppressWarnings(as.numeric(block$score[[1L]] %||% NA_real_)),
-                ref_width = ref_width,
-                qry_width = qry_width,
-                ref_window_start = as.integer(ref_window_start),
-                query_window_start = as.integer(query_window_start),
-                source_engine = "lastz",
-                source_format = "general-cigarx",
-                stringsAsFactors = FALSE
-            )
-            invisible(NULL)
-        }
-
-        for (op_idx in seq_len(nrow(ops))) {
-            op <- ops$op[[op_idx]]
-            run_len <- ops$len[[op_idx]]
-            if (op %in% c("=", "X")) {
-                if (!is.finite(segment_ref_start)) {
-                    segment_ref_start <- ref_cursor
-                    segment_qry_path_start <- qry_cursor
-                }
-                if (identical(op, "=")) {
-                    segment_matches <- segment_matches + run_len
-                } else {
-                    segment_mismatches <- segment_mismatches + run_len
-                }
-                ref_cursor <- ref_cursor + run_len
-                qry_cursor <- qry_cursor + qry_direction * run_len
-            } else {
-                flush_segment()
-                segment_ref_start <- NA_integer_
-                segment_qry_path_start <- NA_integer_
-                segment_matches <- 0L
-                segment_mismatches <- 0L
-                if (identical(op, "I")) {
-                    qry_cursor <- qry_cursor + qry_direction * run_len
-                } else if (identical(op, "D")) {
-                    ref_cursor <- ref_cursor + run_len
-                }
-            }
-        }
-        flush_segment()
+    n_blocks <- nrow(df_blocks)
+    cigar_vec <- as.character(df_blocks$cigarx %||% rep("", n_blocks))
+    cigar_vec[is.na(cigar_vec)] <- ""
+    cigar_vec <- toupper(gsub("\\s+", "", trimws(cigar_vec)))
+    start1_vec <- suppressWarnings(as.integer(df_blocks$start1))
+    s2_vec <- suppressWarnings(as.integer(df_blocks$start2_pos))
+    e2_vec <- suppressWarnings(as.integer(df_blocks$end2_pos))
+    strand_raw <- if ("strand2" %in% names(df_blocks)) {
+        trimws(as.character(df_blocks$strand2))
+    } else {
+        rep("+", n_blocks)
+    }
+    score_vec <- if ("score" %in% names(df_blocks)) {
+        suppressWarnings(as.numeric(df_blocks$score))
+    } else {
+        rep(NA_real_, n_blocks)
     }
 
-    out_df <- do.call(rbind, out_rows)
-    if (!is.data.frame(out_df) || nrow(out_df) == 0L) {
+    b_ref_local_start <- vector("list", n_blocks)
+    b_ref_local_end <- vector("list", n_blocks)
+    b_qry_plus_start <- vector("list", n_blocks)
+    b_qry_plus_end <- vector("list", n_blocks)
+    b_qry_axis_start <- vector("list", n_blocks)
+    b_qry_axis_end <- vector("list", n_blocks)
+    b_strand <- vector("list", n_blocks)
+    b_identity <- vector("list", n_blocks)
+    b_seg_bp <- vector("list", n_blocks)
+    b_align_id <- vector("list", n_blocks)
+    b_seg_rank <- vector("list", n_blocks)
+    b_score <- vector("list", n_blocks)
+
+    all_matches <- gregexpr("[0-9]*[=XID]", cigar_vec, perl = TRUE)
+    all_tokens <- regmatches(cigar_vec, all_matches)
+
+    for (alignment_idx in seq_len(n_blocks)) {
+        cigar_txt <- cigar_vec[[alignment_idx]]
+        if (!nzchar(cigar_txt)) next
+        tokens <- all_tokens[[alignment_idx]]
+        if (length(tokens) == 0L) next
+        if (!identical(paste(tokens, collapse = ""), cigar_txt)) next
+
+        n_tok <- length(tokens)
+        tok_nchar <- nchar(tokens)
+        ops <- substring(tokens, tok_nchar, tok_nchar)
+        len_txt <- substring(tokens, 1L, tok_nchar - 1L)
+        lens <- suppressWarnings(as.integer(ifelse(nzchar(len_txt), len_txt, "1")))
+        if (any(!is.finite(lens)) || any(lens < 1L)) next
+
+        ref_cursor0 <- start1_vec[[alignment_idx]]
+        s2 <- s2_vec[[alignment_idx]]
+        e2 <- e2_vec[[alignment_idx]]
+        if (!is.finite(ref_cursor0) || (!is.finite(s2) && !is.finite(e2))) next
+        qry_low <- suppressWarnings(as.integer(min(s2, e2, na.rm = TRUE)))
+        qry_high <- suppressWarnings(as.integer(max(s2, e2, na.rm = TRUE)))
+        strand_txt <- if (identical(strand_raw[[alignment_idx]], "-")) "-" else "+"
+        qry_direction <- if (identical(strand_txt, "-")) -1L else 1L
+        qry_cursor0 <- if (identical(strand_txt, "-")) qry_high else qry_low
+        if (!is.finite(qry_cursor0)) next
+
+        is_eq <- ops == "="
+        is_mm <- ops == "X"
+        is_al <- is_eq | is_mm
+        if (!any(is_al)) next
+
+        ref_adv <- ifelse(is_al | ops == "D", lens, 0L)
+        qry_adv <- ifelse(is_al | ops == "I", qry_direction * lens, 0L)
+        ref_before <- ref_cursor0 + c(0L, cumsum(ref_adv)[-n_tok])
+        qry_before <- qry_cursor0 + c(0L, cumsum(qry_adv)[-n_tok])
+
+        grp_all <- cumsum(!is_al)
+        al_idx <- which(is_al)
+        al_grp <- grp_all[al_idx]
+        first_in_grp <- c(TRUE, al_grp[-1L] != al_grp[-length(al_grp)])
+        seg_starts_pos <- al_idx[first_in_grp]
+        n_seg <- length(seg_starts_pos)
+
+        eq_lens <- ifelse(is_eq[al_idx], lens[al_idx], 0L)
+        mm_lens <- ifelse(is_mm[al_idx], lens[al_idx], 0L)
+        seg_ends_pos <- c(which(first_in_grp)[-1L] - 1L, length(al_idx))
+        cs_eq <- cumsum(eq_lens)
+        cs_mm <- cumsum(mm_lens)
+        prev_eq <- c(0L, cs_eq[seg_ends_pos[-n_seg]])
+        prev_mm <- c(0L, cs_mm[seg_ends_pos[-n_seg]])
+        seg_matches <- as.integer(cs_eq[seg_ends_pos] - prev_eq)
+        seg_mismatches <- as.integer(cs_mm[seg_ends_pos] - prev_mm)
+        seg_bp <- as.integer(seg_matches + seg_mismatches)
+
+        keep <- seg_bp >= 1L
+        if (!any(keep)) next
+        seg_starts_pos <- seg_starts_pos[keep]
+        seg_matches <- seg_matches[keep]
+        seg_bp <- seg_bp[keep]
+        n_seg <- length(seg_bp)
+
+        r_start <- as.integer(ref_before[seg_starts_pos])
+        r_end <- as.integer(r_start + seg_bp - 1L)
+        q_path_start <- as.integer(qry_before[seg_starts_pos])
+        q_path_end <- as.integer(q_path_start + qry_direction * (seg_bp - 1L))
+        q_plus_start <- pmin(q_path_start, q_path_end)
+        q_plus_end <- pmax(q_path_start, q_path_end)
+        if (identical(strand_txt, "-") && is.finite(qry_width)) {
+            q_axis_start <- as.integer(qry_width - q_plus_end + 1L)
+            q_axis_end <- as.integer(qry_width - q_plus_start + 1L)
+        } else {
+            q_axis_start <- as.integer(q_plus_start)
+            q_axis_end <- as.integer(q_plus_end)
+        }
+
+        b_ref_local_start[[alignment_idx]] <- r_start
+        b_ref_local_end[[alignment_idx]] <- r_end
+        b_qry_plus_start[[alignment_idx]] <- q_plus_start
+        b_qry_plus_end[[alignment_idx]] <- q_plus_end
+        b_qry_axis_start[[alignment_idx]] <- q_axis_start
+        b_qry_axis_end[[alignment_idx]] <- q_axis_end
+        b_strand[[alignment_idx]] <- rep(strand_txt, n_seg)
+        b_identity[[alignment_idx]] <- 100 * as.numeric(seg_matches) / as.numeric(seg_bp)
+        b_seg_bp[[alignment_idx]] <- seg_bp
+        b_align_id[[alignment_idx]] <- rep(as.integer(alignment_idx), n_seg)
+        b_seg_rank[[alignment_idx]] <- seq_len(n_seg)
+        b_score[[alignment_idx]] <- rep(score_vec[[alignment_idx]], n_seg)
+    }
+
+    r_local_start <- unlist(b_ref_local_start, use.names = FALSE)
+    if (length(r_local_start) == 0L) {
         return(data.frame(stringsAsFactors = FALSE))
     }
+    r_local_end <- unlist(b_ref_local_end, use.names = FALSE)
+    q_plus_start <- unlist(b_qry_plus_start, use.names = FALSE)
+    q_plus_end <- unlist(b_qry_plus_end, use.names = FALSE)
+    n_total <- length(r_local_start)
+
+    out_df <- data.frame(
+        ref_plot_id = rep(ref_plot_id_val, n_total),
+        query_plot_id = rep(query_plot_id_val, n_total),
+        ref_seqid = rep(ref_seqid_val, n_total),
+        query_seqid = rep(query_seqid_val, n_total),
+        ref_start = as.numeric(ref_window_start + r_local_start - 1L),
+        ref_end = as.numeric(ref_window_start + r_local_end - 1L),
+        qry_start = as.numeric(query_window_start + q_plus_start - 1L),
+        qry_end = as.numeric(query_window_start + q_plus_end - 1L),
+        ref_local_start = as.integer(r_local_start),
+        ref_local_end = as.integer(r_local_end),
+        qry_lav_start = as.integer(unlist(b_qry_axis_start, use.names = FALSE)),
+        qry_lav_end = as.integer(unlist(b_qry_axis_end, use.names = FALSE)),
+        strand = unlist(b_strand, use.names = FALSE),
+        identity_pct = unlist(b_identity, use.names = FALSE),
+        segment_bp = as.integer(unlist(b_seg_bp, use.names = FALSE)),
+        alignment_id = as.integer(unlist(b_align_id, use.names = FALSE)),
+        segment_rank = as.integer(unlist(b_seg_rank, use.names = FALSE)),
+        score = unlist(b_score, use.names = FALSE),
+        ref_width = rep(ref_width, n_total),
+        qry_width = rep(qry_width, n_total),
+        ref_window_start = rep(as.integer(ref_window_start), n_total),
+        query_window_start = rep(as.integer(query_window_start), n_total),
+        source_engine = rep("lastz", n_total),
+        source_format = rep("general-cigarx", n_total),
+        stringsAsFactors = FALSE
+    )
     compute_gap_free_segment_identity(extract_gap_free_segments_from_alignment(out_df))
 }
 
