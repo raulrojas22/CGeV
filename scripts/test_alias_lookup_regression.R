@@ -83,6 +83,18 @@ stopifnot(
   identical(format_resolved_gene_label(direct_hit, "unrelated"), "LOC_TEST123")
 )
 
+# Picking a row looks up its stable ID while displaying the verified term.
+picked_id <- direct_hit$matched_gene_id
+picked_hit <- direct_hit
+picked_hit$best_alias_used <- picked_id
+index_terms <- data.frame(query_term_original = "IndexedAlias")
+stopifnot(
+  identical(format_resolved_gene_label(picked_hit, "hkt1;5", picked_id), "hkt1;5 -> LOC_TEST123"),
+  identical(format_resolved_gene_label(picked_hit, "IndexedAlias", picked_id, index_terms),
+            "IndexedAlias -> LOC_TEST123"),
+  identical(format_resolved_gene_label(picked_hit, "HKT", picked_id, index_terms), "LOC_TEST123")
+)
+
 local_exact_display <- attach_lookup_result_meta(
   list(data = data.frame(V1 = "chr1", stringsAsFactors = FALSE), matched_gene_id = "gene-HKT2", matched_gene_name = "HKT2;1"),
   query_candidates = c("hkt2;1"),

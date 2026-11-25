@@ -3832,6 +3832,9 @@ fluidPage(
           out.source_db = String(out.source_db || '').trim();
           out.confidence = String(out.confidence || '').trim();
           out.match_role = String(out.match_role || '').trim();
+          var row = node && node.closest('.partial-gene-suggestion-option');
+          var labelSelect = row && row.querySelector('.partial-gene-plot-label');
+          if (labelSelect) out.display_query = labelSelect.value;
           out.requires_confirmation = !!out.requires_confirmation;
           return out;
         }
@@ -4035,15 +4038,19 @@ fluidPage(
           evt.preventDefault();
           var modal = runBtn.closest('.modal-content') || document;
           var checks = modal.querySelectorAll('.alias-index-match-check:checked');
-          var genes = Array.prototype.slice.call(checks).map(function(node) {
-            return String(node.value || '').trim();
-          }).filter(function(value, index, arr) {
-            return value && arr.indexOf(value) === index;
+          var genes = [];
+          var displayQueries = [];
+          Array.prototype.forEach.call(checks, function(node) {
+            var gene = String(node.value || '').trim();
+            if (!gene || genes.indexOf(gene) >= 0) return;
+            genes.push(gene);
+            displayQueries.push(node.getAttribute('data-display-query') || gene);
           });
           if (!genes.length) return;
           Shiny.setInputValue('alias_index_match_pick', {
             mode: 'homologous',
             genes: genes,
+            display_queries: displayQueries,
             nonce: Date.now()
           }, { priority: 'event' });
         }, true);

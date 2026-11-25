@@ -3970,6 +3970,7 @@
             payload <- list(
                 gene = gene,
                 plot_gene = plot_gene,
+                display_query = if (tolower(query_txt) %in% tolower(c(gene, alias_values))) query_txt else gene,
                 local_gene_id = local_gene_id,
                 local_symbol = local_symbol,
                 term_type = term_type,
@@ -4044,19 +4045,32 @@
                 )
             )
             if (identical(mode, "homologous")) {
-                tags$label(
+                checkbox_id <- paste0("partial-gene-locus-", i)
+                tags$div(
                     class = paste("partial-gene-suggestion-option", if (is_exact) "partial-gene-suggestion-item--exact" else ""),
                     `data-gene-match-item` = "true",
                     `data-search-text` = paste(gene, alias_names, local_gene_id, local_symbol, source_label, source_preview),
                     `data-exact-match` = if (is_exact) "true" else "false",
                     tags$input(
-                        type = "checkbox",
+                        type = "checkbox", id = checkbox_id,
                         class = "partial-gene-suggestion-check",
                         value = plot_gene,
                         `data-gene` = gene,
                         `data-resolution` = payload_json
                     ),
-                    suggestion_copy
+                    tags$label(`for` = checkbox_id, suggestion_copy),
+                    if (length(alias_values)) {
+                        label_choices <- unique(c(payload$display_query, gene, alias_values))
+                        label_choices <- label_choices[!duplicated(tolower(label_choices))]
+                        tags$label(
+                            style = "grid-column:2; margin:0;",
+                            "Plot label ",
+                            tags$select(
+                                class = "partial-gene-plot-label",
+                                lapply(label_choices, function(term) tags$option(value = term, term))
+                            )
+                        )
+                    }
                 )
             } else {
                 tags$button(
@@ -4392,7 +4406,8 @@
                         tags$input(
                             type = "checkbox",
                             class = "alias-index-match-check",
-                            value = payload$gene
+                            value = payload$gene,
+                            `data-display-query` = if (isTRUE(is_exact_alias)) query_txt else gene_name
                         ),
                         match_copy
                     )
@@ -4678,6 +4693,7 @@
             max_total = max_total,
             min_query_chars = 2L,
             min_shared_organisms = min_shared,
+            preserve_locus_terms = identical(mode, "homologous"),
             include_alias_sql = TRUE,
             base_dir = "."
         )
@@ -14953,14 +14969,21 @@
         invisible(NULL)
     }
 
+    # Selected loci travel as character vectors: values are stable lookup IDs,
+    # optional names are the selected search terms. Plain text searches have no names.
+    search_term_for_display <- function(gene) {
+        term <- names(gene)
+        if (length(term) && !is.na(term[[1L]]) && nzchar(term[[1L]])) term[[1L]] else as.character(gene)
+    }
+
     take_next_batch_gene <- function() {
-        q <- isolate(trimws(as.character(batchSearchQueue() %||% character(0))))
+        q <- isolate(trimws(batchSearchQueue() %||% character(0)))
         q <- q[nzchar(q)]
         if (length(q) == 0L) {
             batchSearchQueue(character())
             return("")
         }
-        next_gene <- as.character(q[[1]] %||% "")
+        next_gene <- q[1L]
         if (length(q) > 1L) {
             batchSearchQueue(q[-1])
         } else {
@@ -14976,7 +14999,7 @@
         }
 
         dispatch <- function() {
-            next_gene <- trimws(as.character(take_next_batch_gene() %||% ""))
+            next_gene <- take_next_batch_gene()
             if (!nzchar(next_gene)) {
                 batchSearchMode("")
                 batchSearchRemaining(0L)
@@ -14985,14 +15008,14 @@
                 return(invisible(FALSE))
             }
 
-            updateTextInput(session, "global_search_query", value = next_gene)
-            updateTextInput(session, "global_search_query_collapsed", value = next_gene)
+            updateTextInput(session, "global_search_query", value = search_term_for_display(next_gene))
+            updateTextInput(session, "global_search_query_collapsed", value = search_term_for_display(next_gene))
 
             if (identical(mode_txt, "orthologous")) {
                 updateTextInput(session, "gene_name", value = next_gene)
                 execute_orthologous_search(gene_override = next_gene, origin = "global_batch")
             } else {
-                updateTextInput(session, "filter1", value = next_gene)
+                updateTextInput(session, "filter1", value = search_term_for_display(next_gene))
                 execute_homologous_search(gene_override = next_gene, origin = "global_batch")
             }
             invisible(TRUE)
@@ -15011,7 +15034,7 @@
     }
 
     queue_global_batch_search <- function(genes, target_mode = "homologous") {
-        q <- trimws(as.character(genes %||% character(0)))
+        q <- trimws(genes %||% character(0))
         q <- q[nzchar(q)]
         if (length(q) == 0L) {
             batchSearchQueue(character())
@@ -15081,11 +15104,11 @@
     }
 
     execute_homologous_search <- function(gene_override = NULL, origin = "local") {
-        gene_txt <- trimws(as.character(gene_override %||% ""))
+        gene_txt <- trimws(gene_override %||% "")
         pendingHomoSearchOrigin(as.character(origin %||% "local"))
         if (nzchar(gene_txt)) {
             pendingHomoSearchGene(gene_txt)
-            updateTextInput(session, "filter1", value = gene_txt)
+            updateTextInput(session, "filter1", value = search_term_for_display(gene_txt))
         } else {
             pendingHomoSearchGene(NULL)
         }
@@ -15734,6 +15757,7 @@
         requires_confirmation <- isTRUE(item$requires_confirmation %||% FALSE)
         list(
             gene = display_gene,
+            display_query = trimws(as.character(item$display_query %||% display_gene)),
             plot_gene = plot_gene,
             local_gene_id = local_gene_id,
             local_symbol = trimws(as.character(item$local_symbol %||% "")),
@@ -15785,7 +15809,10 @@
                 trimws(as.character(item$gene %||% item$plot_gene %||% ""))
             }
         }, character(1))
-        genes <- unique(genes[!is.na(genes) & nzchar(genes)])
+        if (identical(mode_txt, "homologous")) {
+            names(genes) <- vapply(items, function(item) item$display_query %||% item$gene, character(1))
+        }
+        genes <- genes[!is.na(genes) & nzchar(genes) & !duplicated(genes)]
         if (length(genes) == 0L) return(invisible(NULL))
         if (identical(mode_txt, "orthologous")) {
             first_gene <- genes[[1]]
@@ -15794,10 +15821,7 @@
             set_batch_search_state("homologous", length(genes))
             queue_global_batch_search(genes, target_mode = "homologous")
         } else {
-            first_gene <- genes[[1]]
-            display_gene <- trimws(as.character(items[[1]]$gene %||% first_gene))
-            updateTextInput(session, "filter1", value = if (nzchar(display_gene)) display_gene else first_gene)
-            execute_homologous_search(gene_override = first_gene, origin = "suggestion")
+            execute_homologous_search(gene_override = genes[1L], origin = "suggestion")
         }
         invisible(TRUE)
     }
@@ -15807,7 +15831,8 @@
         external_items <- items[vapply(items, function(item) isTRUE(item$requires_confirmation %||% FALSE), logical(1))]
         external_items <- external_items[seq_len(min(length(external_items), 8L))]
         item_nodes <- lapply(external_items, function(item) {
-            display_gene <- trimws(as.character(item$gene %||% ""))
+            display_gene <- if (identical(mode_txt, "homologous")) item$display_query %||% item$gene else item$gene
+            display_gene <- trimws(as.character(display_gene %||% ""))
             local_gene_id <- trimws(as.character(item$local_gene_id %||% item$plot_gene %||% ""))
             local_symbol <- trimws(as.character(item$local_symbol %||% ""))
             source_db <- trimws(as.character(item$source_db %||% "external alias index"))
@@ -15897,7 +15922,10 @@
             if (length(genes) == 0L && nzchar(gene_txt)) {
                 genes <- gene_txt
             }
-            genes <- unique(genes)
+            if (identical(mode_txt, "homologous") && length(payload$display_queries) == length(genes)) {
+                names(genes) <- as.character(payload$display_queries)
+            }
+            genes <- genes[!duplicated(genes)]
             if (!mode_txt %in% c("homologous", "orthologous") || length(genes) == 0L) {
                 return(invisible(NULL))
             }
@@ -15920,10 +15948,7 @@
                 set_batch_search_state("homologous", length(genes))
                 queue_global_batch_search(genes, target_mode = "homologous")
             } else {
-                first_gene <- genes[[1]]
-                pendingHomoSearchGene(first_gene)
-                updateTextInput(session, "filter1", value = first_gene)
-                session$sendCustomMessage("cgv_trigger_homo_search", list(gene = first_gene))
+                execute_homologous_search(gene_override = genes[1L], origin = "suggestion")
             }
         },
         ignoreInit = TRUE
@@ -16077,7 +16102,7 @@
     observeEvent(input$confirm_homo_organism_change_btn,
         {
             removeModal()
-            gene <- as.character(pendingHomoOrganismChange() %||% "")
+            gene <- pendingHomoOrganismChange() %||% ""
             pendingHomoOrganismChange(NULL)
             if (!nzchar(gene)) return(invisible(NULL))
             # Clear homologous visualizations, then retrigger search with the stored gene
@@ -18067,10 +18092,10 @@
                 set_popup_loading(TRUE, context = "Multi-Gene Search", text = "Preparing request...")
                 on.exit(set_popup_loading(FALSE, context = "Multi-Gene Search"), add = TRUE)
                 on.exit(finalize_search_cleanup("homologous"), add = TRUE)
-                pending_gene <- trimws(as.character(pendingHomoSearchGene() %||% ""))
+                pending_gene <- trimws(pendingHomoSearchGene() %||% "")
                 pendingHomoSearchGene(NULL)
                 filter_text <- if (nzchar(pending_gene)) {
-                    pending_gene
+                    unname(pending_gene)
                 } else {
                     trimws(as.character(isolate(input[[paste0("filter", i)]] %||% "")))
                 }
@@ -18080,6 +18105,7 @@
                     emit_popup_status("Multi-Gene Search", final_msg, tone = "warning", clear = TRUE)
                     return(invisible(NULL))
                 }
+                display_query <- if (nzchar(pending_gene)) search_term_for_display(pending_gene) else filter_text
                 force_external_alias_lookup <- consume_external_alias_search_for_gene("homologous", filter_text)
                 # Organism-lock: if results exist and user changed organism, ask confirmation
                 # (skip in batch mode, which intentionally chains multiple calls)
@@ -18102,7 +18128,7 @@
                         }
                     }
                     if (isTRUE(organism_changed)) {
-                        pendingHomoOrganismChange(filter_text)
+                        pendingHomoOrganismChange(if (nzchar(pending_gene)) pending_gene else filter_text)
                         set_popup_loading(FALSE, context = "Multi-Gene Search")
                         close_popup_status(clear = TRUE)
                         showModal(build_app_confirmation_modal(
@@ -18397,9 +18423,8 @@
                     {
                         matched_annotation_name <- normalize_display_id(lookup$matched_gene_name %||% lookup$best_alias_used %||% lookup$display_gene_name %||% filter_text)
                         if (!nzchar(matched_annotation_name)) matched_annotation_name <- as.character(filter_text)
-                        representative_name <- normalize_display_id(format_resolved_gene_label(lookup, filter_text))
                         signature_gene_key <- normalize_display_id(lookup$matched_gene_id %||% matched_annotation_name)
-                        if (!nzchar(signature_gene_key)) signature_gene_key <- representative_name
+                        if (!nzchar(signature_gene_key)) signature_gene_key <- matched_annotation_name
 
                         split_t0 <- app_perf_now()
                         shared_split_h <- shared_gene_split(
@@ -18454,8 +18479,11 @@
                             organism_id = as.character(det$species_id %||% if (!is.null(entry) && nrow(entry) > 0L) entry$species_id[1] else ""),
                             organism_name = as.character(homo_org_name %||% det$organism %||% ""),
                             taxid = as.character(det$taxid %||% ""),
-                            display_name = representative_name
+                            display_name = matched_annotation_name
                         )
+                        representative_name <- normalize_display_id(format_resolved_gene_label(
+                            lookup, display_query, lookup_query = filter_text, local_alias_terms = local_alias_terms_h
+                        ))
                         app_perf_mark_ms(perf_run, "collect_local_alias_terms_ms", app_perf_elapsed_ms(local_alias_t0_h), "HOMO")
 
                         batch_scale_t0_h <- app_perf_now()
@@ -18634,8 +18662,8 @@
                             local_genomePaths[[id_chr]] <- genome_path
                             local_organismInfo[[id_chr]] <- organism_info_entry_h
                             local_plotGeneMeta[[id_chr]] <- list(
-                                query_gene = as.character(filter_text %||% ""),
-                                query_gene_input = as.character(filter_text %||% ""),
+                                query_gene = display_query,
+                                query_gene_input = display_query,
                                 matched_gene_name = as.character(lookup$matched_gene_name %||% ""),
                                 display_gene_name = as.character(representative_name %||% ""),
                                 matched_gene_id = as.character(lookup$matched_gene_id %||% ""),

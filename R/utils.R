@@ -3113,7 +3113,7 @@ choose_lookup_display_gene_name <- function(res_obj, query_candidates = characte
     best
 }
 
-format_resolved_gene_label <- function(lookup, query) {
+format_resolved_gene_label <- function(lookup, query, lookup_query = query, local_alias_terms = NULL) {
     query <- normalize_lookup_alias(query)
     matched_name <- normalize_lookup_alias(lookup$matched_gene_name)
     matched_id <- normalize_lookup_alias(lookup$matched_gene_id)
@@ -3131,8 +3131,10 @@ format_resolved_gene_label <- function(lookup, query) {
         return(matched_name)
     }
 
-    if (nzchar(normalize_lookup_alias(lookup$best_alias_used)) ||
-        query_key %in% collect_result_identity_tokens(lookup)) {
+    alias_resolved_for_query <- identical(query_key, tolower(normalize_lookup_alias(lookup_query))) &&
+        nzchar(normalize_lookup_alias(lookup$best_alias_used))
+    if (alias_resolved_for_query || query_key %in% collect_result_identity_tokens(lookup) ||
+        query_key %in% tolower(as.character(local_alias_terms$query_term_original))) {
         return(paste0(query, " -> ", matched_name))
     }
 
@@ -4185,7 +4187,7 @@ collapse_partial_gene_suggestions_by_locus <- function(df, query = "") {
 
         all_names <- unique(trimws(as.character(rows$gene_name %||% "")))
         all_names <- all_names[nzchar(all_names)]
-        aliases <- all_names[normalize_partial_gene_query(all_names) != normalize_partial_gene_query(best$gene_name[[1L]])]
+        aliases <- all_names[tolower(all_names) != tolower(best$gene_name[[1L]])]
         best$alias_names <- paste(aliases, collapse = " | ")
         ids <- unique(trimws(as.character(rows$local_gene_id %||% "")))
         ids <- ids[nzchar(ids)]
@@ -4364,10 +4366,11 @@ find_partial_gene_suggestions_in_index <- function(file_path, query, file_label 
 
 find_partial_gene_alias_suggestions_sqlite <- function(annotation_paths, query, file_labels = NULL,
                                                        det_list = NULL, max_per_file = 20L,
-                                                       min_query_chars = 2L, base_dir = ".") {
+                                                       min_query_chars = 2L, base_dir = ".", preserve_locus_terms = FALSE) {
     if (!exists("load_alias_index_sqlite", mode = "function") || !requireNamespace("DBI", quietly = TRUE)) {
         return(empty_partial_gene_suggestions_df())
     }
+    term_key <- if (isTRUE(preserve_locus_terms)) tolower else normalize_partial_gene_query
     q_comp <- normalize_partial_gene_query(query)
     min_query_chars <- suppressWarnings(as.integer(min_query_chars %||% 2L))
     if (!is.finite(min_query_chars) || is.na(min_query_chars) || min_query_chars < 1L) min_query_chars <- 2L
@@ -4429,7 +4432,7 @@ find_partial_gene_alias_suggestions_sqlite <- function(annotation_paths, query, 
         alias_rows <- rbind(prefix_rows, contains_rows)
         if (nrow(alias_rows) > 0L) {
             alias_key <- paste(
-                normalize_partial_gene_query(alias_rows$query_term_original),
+                term_key(alias_rows$query_term_original),
                 trimws(as.character(alias_rows$local_gene_id %||% "")),
                 trimws(as.character(alias_rows$local_symbol %||% "")),
                 sep = "\r"
@@ -4499,7 +4502,7 @@ find_partial_gene_alias_suggestions_sqlite <- function(annotation_paths, query, 
             requires_confirmation = requires_confirmation,
             stringsAsFactors = FALSE
         )
-        out$key <- normalize_partial_gene_query(out$gene_name)
+        out$key <- if (isTRUE(preserve_locus_terms)) paste(tolower(out$gene_name), out$local_gene_id, sep = "\r") else normalize_partial_gene_query(out$gene_name)
         out$display_preference <- ifelse(grepl("\\.", out$gene_name), 1L, 0L)
         out <- out[order(-out$score, -out$display_preference, nchar(out$gene_name), tolower(out$gene_name)), , drop = FALSE]
         out <- out[!duplicated(out$key), , drop = FALSE]
@@ -4521,7 +4524,7 @@ find_deterministic_partial_gene_suggestions <- function(annotation_paths, query,
                                                         min_shared_organisms = 1L,
                                                         source_label_preview = 4L,
                                                         include_alias_sql = TRUE,
-                                                        base_dir = ".") {
+                                                        base_dir = ".", preserve_locus_terms = FALSE) {
     q_comp <- normalize_partial_gene_query(query)
     min_query_chars <- suppressWarnings(as.integer(min_query_chars %||% 2L))
     if (!is.finite(min_query_chars) || is.na(min_query_chars) || min_query_chars < 1L) min_query_chars <- 2L
@@ -4548,7 +4551,7 @@ find_deterministic_partial_gene_suggestions <- function(annotation_paths, query,
         if (length(rows) == 0L) return(empty_out())
         rows <- lapply(rows, normalize_partial_gene_suggestions_df)
         all_rows <- do.call(rbind, rows)
-        all_rows$gene_key <- normalize_partial_gene_query(all_rows$gene_name)
+        all_rows$gene_key <- if (isTRUE(preserve_locus_terms)) tolower(all_rows$gene_name) else normalize_partial_gene_query(all_rows$gene_name)
         all_rows$aggregation_key <- all_rows$gene_key
         local_ids <- trimws(as.character(all_rows$local_gene_id %||% ""))
         file_keys <- trimws(as.character(all_rows$file_label %||% ""))
@@ -4637,6 +4640,7 @@ find_deterministic_partial_gene_suggestions <- function(annotation_paths, query,
             det_list = det_list,
             max_per_file = max_per_file,
             min_query_chars = min_query_chars,
+            preserve_locus_terms = preserve_locus_terms,
             base_dir = base_dir
         )))
     }
