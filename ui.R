@@ -1232,20 +1232,21 @@ fluidPage(
       tags$meta(`http-equiv` = "Expires", content = "0"),
       tags$style(HTML("
         .isoform-toggle-label {
+          position:relative;
           margin:0;
           display:inline-flex;
           align-items:center;
           gap:4px;
         }
         .isoform-toggle-checkbox {
-          position:relative !important;
-          width:14px !important;
-          height:14px !important;
-          margin:0 !important;
-          opacity:1 !important;
-          pointer-events:auto !important;
-          cursor:pointer !important;
-          accent-color:#4B6072;
+          position:absolute;
+          width:1px;
+          height:1px;
+          margin:0;
+          padding:0;
+          overflow:hidden;
+          clip-path:inset(50%);
+          white-space:nowrap;
         }
         .isoform-toggle-up { display:none; }
         .isoform-toggle-checkbox:checked ~ .isoform-toggle-down { display:none; }

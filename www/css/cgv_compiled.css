@@ -17322,6 +17322,36 @@ html[data-app-theme="dark"] .app-status-popup-current-label {
   overflow-wrap: anywhere;
 }
 
+.partial-gene-suggestion-body {
+  min-width: 0;
+}
+
+.partial-gene-suggestion-body > label {
+  display: block;
+  margin: 0;
+  cursor: pointer;
+}
+
+.gene-match-plot-label-row {
+  align-items: center;
+  margin-top: 8px;
+  border-top: 1px solid #E5ECEF;
+}
+
+.gene-match-plot-label-row label {
+  margin: 0;
+}
+
+.partial-gene-plot-label {
+  justify-self: end;
+  max-width: 100%;
+  padding: 2px 4px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  background-color: transparent;
+  cursor: pointer;
+}
+
 .gene-match-detail-value--mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 9.5px;

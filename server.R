@@ -4058,19 +4058,23 @@
                         `data-gene` = gene,
                         `data-resolution` = payload_json
                     ),
-                    tags$label(`for` = checkbox_id, suggestion_copy),
-                    if (length(alias_values)) {
-                        label_choices <- unique(c(payload$display_query, gene, alias_values))
-                        label_choices <- label_choices[!duplicated(tolower(label_choices))]
-                        tags$label(
-                            style = "grid-column:2; margin:0;",
-                            "Plot label ",
-                            tags$select(
-                                class = "partial-gene-plot-label",
-                                lapply(label_choices, function(term) tags$option(value = term, term))
+                    tags$div(
+                        class = "partial-gene-suggestion-body",
+                        tags$label(`for` = checkbox_id, suggestion_copy),
+                        if (length(alias_values)) {
+                            label_choices <- unique(c(payload$display_query, gene, alias_values))
+                            label_choices <- label_choices[!duplicated(tolower(label_choices))]
+                            select_id <- paste0(checkbox_id, "-plot-label")
+                            tags$div(
+                                class = "gene-match-detail-row gene-match-plot-label-row",
+                                tags$label(`for` = select_id, class = "gene-match-detail-label", "Plot label"),
+                                tags$select(
+                                    id = select_id, class = "partial-gene-plot-label gene-match-detail-value",
+                                    lapply(label_choices, function(term) tags$option(value = term, term))
+                                )
                             )
-                        )
-                    }
+                        }
+                    )
                 )
             } else {
                 tags$button(
