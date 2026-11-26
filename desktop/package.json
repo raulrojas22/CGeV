@@ -73,21 +73,27 @@
           "!www/ctv_backup/**",
           "deploy/docker/run-app.sh",
           "!desktop/resources/bundled-data/**",
-          "!desktop/resources/demo-data/**"
+          "!desktop/resources/demo-data/**",
+          "!**/._*",
+          "!**/.DS_Store"
         ]
       },
       {
         "from": "resources/bin",
         "to": "bin",
         "filter": [
-          "**/*"
+          "**/*",
+          "!**/._*",
+          "!**/.DS_Store"
         ]
       },
       {
         "from": "resources/r",
         "to": "runtime",
         "filter": [
-          "**/*"
+          "**/*",
+          "!**/._*",
+          "!**/.DS_Store"
         ]
       },
       {
@@ -106,7 +112,9 @@
         "from": "legal",
         "to": "legal",
         "filter": [
-          "**/*"
+          "**/*",
+          "!**/._*",
+          "!**/.DS_Store"
         ]
       }
     ],
