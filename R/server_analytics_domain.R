@@ -218,7 +218,7 @@ init_analytics_domain <- function(
                 .gc_pct = gc_pct_v,
                 .cds_tx_pct = cds_tx_v,
                 .exonic_bp = exonic_bp_v,
-                .intron_bp = pmax(0, .gene_len - .exonic_bp),
+                .intron_bp = pmax(0, .tx_len - .exonic_bp),
                 .a_pct = a_pct_v,
                 .t_pct = t_pct_v,
                 .c_pct = c_pct_v,

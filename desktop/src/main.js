@@ -17,6 +17,8 @@ const {
   runtimeExecutableCandidates,
   shouldInstallRuntimeLocally
 } = require("./runtime-platform");
+const { allowPrunedFilesInCondaUnpack, quoteRelocatedRWrapperPaths } = require("./runtime-relocation");
+const { waitForHttp, waitForShinyReady } = require("./shiny-readiness");
 const { needsInitialStorageSelection, parseDesktopSettings } = require("./storage-settings");
 const { legacyUserDataPath } = require("./legacy-user-data");
 
@@ -51,9 +53,9 @@ let shinyStartPromise = null;
 let exportDownloadSession = null;
 let preparedRuntimeRoot = "";
 
-// Increment when the bundled conda runtime changes. A new revision replaces
+// Increment when the bundled conda runtime or its relocation changes. A new revision replaces
 // the user-local runtime on the next app launch.
-const RUNTIME_REVISION = "2026-07-09-relocatable-4";
+const RUNTIME_REVISION = "2026-11-24-relocatable-5";
 
 function isExecutable(filePath) {
   return isUsableExecutable(fs, filePath);
@@ -192,29 +194,6 @@ function isCurrentLocalRuntime(runtimeRoot) {
   }
 }
 
-function allowPrunedFilesInCondaUnpack(unpackPath) {
-  const source = fs.readFileSync(unpackPath, "utf8");
-  const target = source.replace(
-    /^(\s*)update_prefix\(new_path, new_prefix, placeholder, mode=mode\)$/gm,
-    "$1if os.path.exists(new_path):\n$1    update_prefix(new_path, new_prefix, placeholder, mode=mode)"
-  );
-  if (target === source) {
-    throw new Error("Unable to prepare conda-unpack for the pruned runtime.");
-  }
-  fs.writeFileSync(unpackPath, target);
-}
-
-function quoteRuntimePathsInRWrapper(wrapperPath) {
-  const source = fs.readFileSync(wrapperPath, "utf8");
-  const target = source.replace(/^(R_(?:HOME|SHARE|INCLUDE|DOC)_DIR)=(.+)$/gm, (_match, name, runtimePath) => {
-    return `${name}="${runtimePath.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-  });
-  if (target === source) {
-    throw new Error(`Unable to prepare R wrapper: ${wrapperPath}`);
-  }
-  fs.writeFileSync(wrapperPath, target);
-}
-
 async function prepareRuntime() {
   const explicit = process.env.CGV_DESKTOP_RUNTIME_ROOT;
   if (explicit) return explicit;
@@ -235,15 +214,27 @@ async function prepareRuntime() {
   logStartupLine("electron", `Installing runtime ${RUNTIME_REVISION} at ${targetRoot}`);
 
   const stagingRoot = `${targetRoot}.staging-${process.pid}`;
-  fs.rmSync(stagingRoot, { recursive: true, force: true });
-  fs.mkdirSync(path.dirname(stagingRoot), { recursive: true });
-  fs.cpSync(sourceRoot, stagingRoot, { recursive: true, errorOnExist: false });
+  const runtimeParent = path.dirname(stagingRoot);
+  const stagingPrefix = `${path.basename(targetRoot)}.staging-`;
+  await fs.promises.mkdir(runtimeParent, { recursive: true });
+  try {
+    for (const entry of await fs.promises.readdir(runtimeParent)) {
+      if (entry.startsWith(stagingPrefix)) {
+        await fs.promises.rm(path.join(runtimeParent, entry), { recursive: true, force: true });
+      }
+    }
+  } catch (_) {}
+  await fs.promises.cp(sourceRoot, stagingRoot, {
+    recursive: true,
+    errorOnExist: false,
+    verbatimSymlinks: true
+  });
 
   try {
     // conda-unpack writes the final install prefix into R and Python wrappers,
     // so it must run only after the runtime reaches its permanent location.
-    fs.rmSync(targetRoot, { recursive: true, force: true });
-    fs.renameSync(stagingRoot, targetRoot);
+    await fs.promises.rm(targetRoot, { recursive: true, force: true });
+    await fs.promises.rename(stagingRoot, targetRoot);
 
     const python = path.join(targetRoot, "bin", "python");
     const unpack = path.join(targetRoot, "bin", "conda-unpack");
@@ -252,16 +243,15 @@ async function prepareRuntime() {
     }
     allowPrunedFilesInCondaUnpack(unpack);
     await runFile(python, [unpack]);
-    quoteRuntimePathsInRWrapper(path.join(targetRoot, "bin", "R"));
-    quoteRuntimePathsInRWrapper(path.join(targetRoot, "lib", "R", "bin", "R"));
+    quoteRelocatedRWrapperPaths(targetRoot);
     fs.writeFileSync(runtimeMarkerPath(targetRoot), JSON.stringify({
       revision: RUNTIME_REVISION,
       platform: platformKey(),
       installedAt: new Date().toISOString()
     }, null, 2));
   } catch (error) {
-    fs.rmSync(stagingRoot, { recursive: true, force: true });
-    fs.rmSync(targetRoot, { recursive: true, force: true });
+    await fs.promises.rm(stagingRoot, { recursive: true, force: true }).catch(() => {});
+    await fs.promises.rm(targetRoot, { recursive: true, force: true }).catch(() => {});
     throw new Error(`Unable to prepare the local R runtime: ${error.message}`);
   }
 
@@ -489,72 +479,6 @@ function getFreePort() {
   });
 }
 
-function waitForHttp(url, timeoutMs = 120000) {
-  const started = Date.now();
-  return new Promise((resolve, reject) => {
-    const tick = () => {
-      const req = http.get(url, (res) => {
-        res.resume();
-        if ([200, 301, 302, 303, 307, 308].includes(res.statusCode)) {
-          resolve();
-        } else {
-          retry();
-        }
-      });
-      req.on("error", retry);
-      req.setTimeout(2500, () => {
-        req.destroy();
-        retry();
-      });
-    };
-    const retry = () => {
-      if (Date.now() - started > timeoutMs) {
-        reject(new Error(`Timed out waiting for ${url}`));
-      } else {
-        setTimeout(tick, 1000);
-      }
-    };
-    tick();
-  });
-}
-
-function recentOutputMessage(lines) {
-  const recent = (lines || []).filter(Boolean).slice(-12);
-  if (!recent.length) return "";
-  return ` Recent R output: ${recent.join(" | ")}`;
-}
-
-function waitForShinyReady(url, childProcess, getRecentOutput, timeoutMs = 120000) {
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const finish = (callback, value) => {
-      if (settled) return;
-      settled = true;
-      callback(value);
-    };
-
-    waitForHttp(url, timeoutMs).then(
-      () => finish(resolve),
-      (error) => {
-        const detail = recentOutputMessage(getRecentOutput());
-        finish(reject, new Error(`${error.message}.${detail}`));
-      }
-    );
-
-    childProcess.once("exit", (code, signal) => {
-      const detail = recentOutputMessage(getRecentOutput());
-      finish(
-        reject,
-        new Error(`R/Shiny stopped before CGeV was ready (${code ?? signal}).${detail}`)
-      );
-    });
-
-    childProcess.once("error", (error) => {
-      finish(reject, new Error(`Unable to start R/Shiny: ${error.message}`));
-    });
-  });
-}
-
 function sendStatus(payload) {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send("cgv:status", payload);
@@ -777,6 +701,7 @@ async function startShiny() {
   ], {
     cwd: root,
     env,
+    detached: process.platform !== "win32",
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"]
   });
@@ -802,12 +727,15 @@ async function startShiny() {
     logStartupLine("R stderr", message);
     sendStatus({ phase: "log", message });
   });
-  shinyProcess.on("exit", (code, signal) => {
+  const spawnedProcess = shinyProcess;
+  spawnedProcess.on("exit", (code, signal) => {
     const stoppedDuringStartup = Boolean(shinyStartPromise);
+    const intentionallyStopped = Boolean(spawnedProcess._cgvStopping);
     const message = `R/Shiny stopped (${code ?? signal})`;
     logStartupLine("electron", message);
+    if (shinyProcess === spawnedProcess) shinyProcess = null;
+    if (intentionallyStopped) return;
     sendStatus({ phase: "stopped", message });
-    shinyProcess = null;
     if (!appIsQuitting && !stoppedDuringStartup && mainWindow && !mainWindow.isDestroyed() && signal !== "SIGTERM") {
       mainWindow.loadFile(path.join(__dirname, "launcher.html"));
     }
@@ -818,8 +746,17 @@ async function startShiny() {
     sendStatus({ phase: "error", message });
   });
 
-  await waitForShinyReady(shinyUrl, shinyProcess, () => recentRLines);
-  logStartupLine("electron", `CGeV is ready at ${shinyUrl}`);
+  let lastProbeNotice = "";
+  const readyProbeUrl = await waitForShinyReady(shinyUrl, shinyProcess, () => recentRLines, {
+    onRetry: ({ url: probeUrl, reason, elapsedMs }) => {
+      if (reason === "ECONNREFUSED") return;
+      const notice = `${probeUrl}:${reason}`;
+      if (notice === lastProbeNotice) return;
+      lastProbeNotice = notice;
+      logStartupLine("electron", `Waiting for ${probeUrl} (${reason} at ${Math.round(elapsedMs)}ms)`);
+    }
+  });
+  logStartupLine("electron", `CGeV is ready at ${shinyUrl} (probe ${readyProbeUrl})`);
   sendStatus({ phase: "ready", message: "CGeV is ready", url: shinyUrl, dataRoot, cacheRoot });
   return shinyUrl;
 }
@@ -1357,6 +1294,7 @@ function stopShinyProcess() {
   const processToStop = shinyProcess;
   shinyProcess = null;
   if (!processToStop || !processToStop.pid) return;
+  processToStop._cgvStopping = true;
   if (process.platform === "win32") {
     spawnSync("taskkill", ["/PID", String(processToStop.pid), "/T", "/F"], {
       windowsHide: true,
@@ -1364,7 +1302,11 @@ function stopShinyProcess() {
     });
     return;
   }
-  try { processToStop.kill(); } catch (_) {}
+  try {
+    process.kill(-processToStop.pid, "SIGTERM");
+  } catch (_) {
+    try { processToStop.kill("SIGTERM"); } catch (_) {}
+  }
 }
 
 async function startShinyAndLoad() {
@@ -1378,6 +1320,8 @@ async function startShinyAndLoad() {
   try {
     return await shinyStartPromise;
   } catch (error) {
+    stopShinyProcess();
+    shinyUrl = null;
     logStartupLine("electron:error", error.message);
     sendStatus({ phase: "error", message: error.message });
     throw error;
@@ -1720,7 +1664,23 @@ ipcMain.handle("cgv:install-update", () => {
   autoUpdater.quitAndInstall();
 });
 
-app.whenReady().then(createWindow);
+const hasSingleInstanceLock = typeof app.requestSingleInstanceLock === "function"
+  ? app.requestSingleInstanceLock()
+  : true;
+
+if (!hasSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+
+  app.whenReady().then(createWindow);
+}
 
 app.on("window-all-closed", () => {
   appIsQuitting = true;

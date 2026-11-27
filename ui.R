@@ -141,6 +141,7 @@ result_workspace_subheader <- function(scope = c("homo", "ortho")) {
   sort_choices <- if (is_ortho) {
     c(
       "Load order" = "load",
+      "Taxonomic (NCBI lineage)" = "taxonomic",
       "Total exon difference (high to low)" = "exondiff_desc",
       "Total exon difference (low to high)" = "exondiff_asc",
       "Transcript length (longest first)" = "tx_len_desc",
@@ -1232,20 +1233,21 @@ fluidPage(
       tags$meta(`http-equiv` = "Expires", content = "0"),
       tags$style(HTML("
         .isoform-toggle-label {
+          position:relative;
           margin:0;
           display:inline-flex;
           align-items:center;
           gap:4px;
         }
         .isoform-toggle-checkbox {
-          position:relative !important;
-          width:14px !important;
-          height:14px !important;
-          margin:0 !important;
-          opacity:1 !important;
-          pointer-events:auto !important;
-          cursor:pointer !important;
-          accent-color:#4B6072;
+          position:absolute;
+          width:1px;
+          height:1px;
+          margin:0;
+          padding:0;
+          overflow:hidden;
+          clip-path:inset(50%);
+          white-space:nowrap;
         }
         .isoform-toggle-up { display:none; }
         .isoform-toggle-checkbox:checked ~ .isoform-toggle-down { display:none; }
@@ -1981,7 +1983,7 @@ fluidPage(
           if (msg.data) { console.table(msg.data); }
         });
       ")),
-      tags$link(rel = "shortcut icon", type = "image/x-icon", href = versioned_asset_path("favicon.ico?v=2")),
+      tags$link(rel = "icon", type = "image/x-icon", href = versioned_asset_path("icons/cgev-favicon.ico")),
       tags$script(HTML("
       Shiny.addCustomMessageHandler('force_refresh_picker', function(message) {
         var ids = (message && message.ids) ? message.ids : [];
@@ -3456,32 +3458,27 @@ fluidPage(
           }
         }
 
+        var mobileSidebarQuery = window.matchMedia('(max-width: 960px)');
+
         function applySidebarCollapsed(collapsed) {
           var shell = document.querySelector('.app-shell');
-          var isMobile = window.matchMedia('(max-width: 960px)').matches;
-          var desiredCollapsed = !!collapsed;
-          var nextCollapsed = isMobile ? false : desiredCollapsed;
-          var stateChanged = !!shell && shell.classList.contains('sidebar-collapsed') !== nextCollapsed;
-          if (stateChanged) prepareHomeSidebarTransition(nextCollapsed);
-          if (shell) {
-            shell.classList.toggle('sidebar-collapsed', nextCollapsed);
-          }
+          if (!shell) return;
+          var mobile = mobileSidebarQuery.matches;
+          var nextCollapsed = !mobile && !!collapsed;
+          shell.classList.toggle('sidebar-collapsed', nextCollapsed);
+          if (!mobile) shell.classList.remove('mobile-nav-open');
+          if (!nextCollapsed) setCollapsedSearchPanelOpen(false);
 
           var btn = document.getElementById('sidebar-collapse-btn');
           if (btn) {
-            btn.setAttribute('aria-expanded', nextCollapsed ? 'false' : 'true');
-            var sidebarLabel = nextCollapsed ? 'Expand sidebar' : 'Collapse sidebar';
+            var expanded = mobile ? shell.classList.contains('mobile-nav-open') : !nextCollapsed;
+            var sidebarLabel = mobile ? (expanded ? 'Close menu' : 'Open menu') : (expanded ? 'Collapse sidebar' : 'Expand sidebar');
+            btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
             btn.setAttribute('title', sidebarLabel);
             btn.setAttribute('aria-label', sidebarLabel);
             var glyph = btn.querySelector('.sidebar-collapse-glyph');
-            if (glyph) glyph.textContent = nextCollapsed ? '▶' : '◀';
+            if (glyph) glyph.textContent = mobile ? (expanded ? '✕' : '☰') : (expanded ? '◀' : '▶');
           }
-
-          setCollapsedSearchPanelOpen(false);
-
-          try {
-            localStorage.setItem('cgv-sidebar-collapsed', desiredCollapsed ? '1' : '0');
-          } catch (err) {}
         }
 
         function prepareHomeSidebarTransition(nextCollapsed) {
@@ -3551,29 +3548,36 @@ fluidPage(
         }
 
         function toggleSidebarCollapsed() {
-          var isMobile = window.matchMedia('(max-width: 960px)').matches;
-          if (isMobile) {
+          if (mobileSidebarQuery.matches) {
             toggleMobileNav();
             return;
           }
-          applySidebarCollapsed(!getStoredSidebarCollapsed());
+          var collapsed = !isSidebarCollapsed();
+          prepareHomeSidebarTransition(collapsed);
+          applySidebarCollapsed(collapsed);
+          try {
+            localStorage.setItem('cgv-sidebar-collapsed', collapsed ? '1' : '0');
+          } catch (err) {}
           notifyPlotLayoutResize();
         }
 
         function toggleMobileNav() {
           var shell = document.querySelector('.app-shell');
-          if (!shell) return;
-          var isOpen = shell.classList.contains('mobile-nav-open');
-          shell.classList.toggle('mobile-nav-open', !isOpen);
-          var btn = document.getElementById('sidebar-collapse-btn');
-          if (btn) {
-            var glyph = btn.querySelector('.sidebar-collapse-glyph');
-            if (glyph) glyph.textContent = isOpen ? String.fromCharCode(0x2630) : String.fromCharCode(0x2715);
-            btn.setAttribute('aria-expanded', isOpen ? 'false' : 'true');
-            btn.setAttribute('title', isOpen ? 'Open menu' : 'Close menu');
-          }
+          if (!shell || !mobileSidebarQuery.matches) return;
+          shell.classList.toggle('mobile-nav-open');
+          applySidebarCollapsed(false);
         }
         window.toggleMobileNav = toggleMobileNav;
+
+        function syncSidebarBreakpoint() {
+          applySidebarCollapsed(getStoredSidebarCollapsed());
+        }
+
+        if (mobileSidebarQuery.addEventListener) {
+          mobileSidebarQuery.addEventListener('change', syncSidebarBreakpoint);
+        } else {
+          mobileSidebarQuery.addListener(syncSidebarBreakpoint);
+        }
 
         function getGlobalSearchInput() {
           return document.getElementById('global_search_query');
@@ -3790,33 +3794,6 @@ fluidPage(
         }
 
         if (window.Shiny && typeof Shiny.addCustomMessageHandler === 'function') {
-          // Capture identity from the clicked dialog, before server replacement.
-          $(document).on('click', '.app-confirmation-btn-confirm, #confirm_delete_plot_btn', function() {
-            var modal = this.closest('#shiny-modal');
-            if (!modal) return;
-            var deletion = modal.querySelector('[data-cgv-delete-intent]');
-            if (deletion) {
-              Shiny.setInputValue('cgv_plot_delete_confirmed', {
-                intent_id: deletion.getAttribute('data-cgv-delete-intent')
-              }, {priority: 'event'});
-              return;
-            }
-            var owner = modal.querySelector('[data-cgv-search-request]');
-            if (!owner) return;
-            Shiny.setInputValue('cgv_search_confirmation_accepted', {
-              mode: owner.getAttribute('data-cgv-search-mode'),
-              request_id: owner.getAttribute('data-cgv-search-request')
-            }, {priority: 'event'});
-          });
-          // Closing a search confirmation retires only its pending request.
-          $(document).on('hidden.bs.modal', '#shiny-modal', function() {
-            var owner = this.querySelector('[data-cgv-search-request]');
-            if (!owner) return;
-            Shiny.setInputValue('cgv_search_confirmation_closed', {
-              mode: owner.getAttribute('data-cgv-search-mode'),
-              request_id: owner.getAttribute('data-cgv-search-request')
-            }, {priority: 'event'});
-          });
           Shiny.addCustomMessageHandler('clear_global_search_state', function(message) {
             clearAllSearchState();
           });
@@ -3825,18 +3802,28 @@ fluidPage(
             if (message && message.origin === 'genomic_neighbor') {
               setWorkflowPanel(null);
             }
-            Shiny.setInputValue('cgv_homo_search_dispatch', {
-              request_id: message.request_id, dispatch_id: message.dispatch_id
-            }, {priority: 'event'});
+            var btn = document.getElementById('generate1');
+            if (btn) btn.click();
           });
           // Retrigger orthologous search after gene-change confirmation
           Shiny.addCustomMessageHandler('cgv_trigger_ortho_search', function(message) {
             if (message && message.origin === 'genomic_neighbor') {
               setWorkflowPanel(null);
             }
-            Shiny.setInputValue('cgv_ortho_search_dispatch', {
-              request_id: message.request_id, dispatch_id: message.dispatch_id
-            }, {priority: 'event'});
+            var btn = document.getElementById('search_gene');
+            if (btn) btn.click();
+          });
+          // Keep Figure Studio aware of loaded gene/transcript cards even while
+          // the workspace is parked on Alignment, Analytics, or Table view.
+          window.__cgvFigureStudioCatalog = window.__cgvFigureStudioCatalog || { homo: [], ortho: [] };
+          Shiny.addCustomMessageHandler('cgv:figure-studio-catalog', function(message) {
+            if (!message || !message.context) return;
+            var ctx = String(message.context).toLowerCase() === 'ortho' ? 'ortho' : 'homo';
+            var items = Array.isArray(message.items) ? message.items : [];
+            window.__cgvFigureStudioCatalog[ctx] = items;
+            if (window.CGVFigureStudio && typeof window.CGVFigureStudio.syncServerCatalog === 'function') {
+              window.CGVFigureStudio.syncServerCatalog();
+            }
           });
         }
 
@@ -3861,6 +3848,9 @@ fluidPage(
           out.source_db = String(out.source_db || '').trim();
           out.confidence = String(out.confidence || '').trim();
           out.match_role = String(out.match_role || '').trim();
+          var row = node && node.closest('.partial-gene-suggestion-option');
+          var labelSelect = row && row.querySelector('.partial-gene-plot-label');
+          if (labelSelect) out.display_query = labelSelect.value;
           out.requires_confirmation = !!out.requires_confirmation;
           return out;
         }
@@ -4064,15 +4054,19 @@ fluidPage(
           evt.preventDefault();
           var modal = runBtn.closest('.modal-content') || document;
           var checks = modal.querySelectorAll('.alias-index-match-check:checked');
-          var genes = Array.prototype.slice.call(checks).map(function(node) {
-            return String(node.value || '').trim();
-          }).filter(function(value, index, arr) {
-            return value && arr.indexOf(value) === index;
+          var genes = [];
+          var displayQueries = [];
+          Array.prototype.forEach.call(checks, function(node) {
+            var gene = String(node.value || '').trim();
+            if (!gene || genes.indexOf(gene) >= 0) return;
+            genes.push(gene);
+            displayQueries.push(node.getAttribute('data-display-query') || gene);
           });
           if (!genes.length) return;
           Shiny.setInputValue('alias_index_match_pick', {
             mode: 'homologous',
             genes: genes,
+            display_queries: displayQueries,
             nonce: Date.now()
           }, { priority: 'event' });
         }, true);
@@ -4529,19 +4523,7 @@ fluidPage(
 
         document.addEventListener('DOMContentLoaded', function () {
           applyTheme(getStoredTheme());
-          applySidebarCollapsed(getStoredSidebarCollapsed());
-          /* On mobile: set hamburger glyph and ensure nav is closed */
-          (function() {
-            var isMobile = window.matchMedia('(max-width: 960px)').matches;
-            if (isMobile) {
-              var btn = document.getElementById('sidebar-collapse-btn');
-              if (btn) {
-                var glyph = btn.querySelector('.sidebar-collapse-glyph');
-                if (glyph) glyph.textContent = String.fromCharCode(0x2630);
-                btn.setAttribute('title', 'Open menu');
-              }
-            }
-          })();
+          syncSidebarBreakpoint();
           setActiveNav('home');
           setWorkflowPanel(null);
           initializeGlobalSearchInput();
@@ -4668,7 +4650,6 @@ fluidPage(
         });
 
         window.addEventListener('resize', function () {
-          applySidebarCollapsed(getStoredSidebarCollapsed());
           syncQuickFabModeControls();
           updateQuickFabScrollTopVisibility();
         });
@@ -6544,7 +6525,7 @@ fluidPage(
                       div(
                         class = "analytics-chart-wrap",
                         analytics_chart_toolbar("homo_arch_chart", "homo_architecture.svg", "homo_arch_order", choices = analytics_arch_order_choices),
-                        chart_info_tip("<strong>Gene Architecture</strong><br/>Stacked bar showing the base-pair composition of each gene: CDS (coding), UTR, and introns.<div class='ci-axes'><b>Y-axis:</b> Gene entry<br/><b>X-axis:</b> Base pairs (bp)</div><div class='ci-tip'>Longer bars = larger genes. Compare CDS proportion across genes.</div>"),
+                        chart_info_tip("<strong>Gene Architecture</strong><br/>CDS, UTRs and introns in the representative transcript.<div class='ci-axes'><b>Y-axis:</b> Gene entry<br/><b>X-axis:</b> Base pairs (bp)</div><div class='ci-tip'>Longer bars indicate a longer genomic span of the representative transcript.</div>"),
                         shinycssloaders::withSpinner(
                           ggiraph::girafeOutput("homo_arch_chart", height = "auto", width = "100%"),
                           color = "#18BC9C", type = 6
@@ -6557,7 +6538,7 @@ fluidPage(
                       div(
                         class = "analytics-chart-wrap",
                         analytics_chart_toolbar("homo_exon_chart", "homo_exons_introns.svg", "homo_exon_order", choices = analytics_exon_order_choices),
-                        chart_info_tip("<strong>Exon &amp; Intron Comparison</strong><br/>Left panel: exon vs intron count. Right panel: exonic vs intronic base pairs.<div class='ci-axes'><b>Left Y-axis:</b> Count<br/><b>Right Y-axis:</b> Base pairs (bp)</div><div class='ci-tip'>Compare structural complexity &mdash; more introns often indicate regulatory complexity.</div>"),
+                        chart_info_tip("<strong>Exon &amp; Intron Comparison</strong><br/>Counts and lengths of exons and introns in the representative transcript.<div class='ci-axes'><b>Count panel:</b> Number of features<br/><b>Length panel:</b> Base pairs (bp)</div>"),
                         shinycssloaders::withSpinner(
                           ggiraph::girafeOutput("homo_exon_chart", height = "auto", width = "100%"),
                           color = "#18BC9C", type = 6
@@ -6570,7 +6551,7 @@ fluidPage(
                       div(
                         class = "analytics-chart-wrap",
                         analytics_chart_toolbar("homo_seq_chart", "homo_sequence_composition.svg", "homo_seq_order", choices = analytics_seq_order_choices),
-                        chart_info_tip("<strong>Nucleotide Composition</strong><br/>Percentage of each nucleotide (A, T, C, G) per gene. GC% annotated on the right.<div class='ci-axes'><b>Y-axis:</b> Gene entry<br/><b>X-axis:</b> Percentage (0&ndash;50%)</div><div class='ci-tip'>Higher GC% may indicate thermal stability or coding density.</div>"),
+                        chart_info_tip("<strong>Nucleotide Composition</strong><br/>The summary uses spliced exons when available. GC% is the proportion of G and C among the A, T, C and G bases counted.<div class='ci-axes'><b>Y-axis:</b> Gene entry<br/><b>X-axis:</b> Percentage (0&ndash;50%)</div>"),
                         shinycssloaders::withSpinner(
                           ggiraph::girafeOutput("homo_seq_chart", height = "auto", width = "100%"),
                           color = "#18BC9C", type = 6
@@ -6781,7 +6762,7 @@ fluidPage(
                       div(
                         class = "analytics-chart-wrap",
                         analytics_chart_toolbar("ortho_arch_chart", "ortho_architecture.svg", "ortho_arch_order", choices = analytics_arch_order_choices),
-                        chart_info_tip("<strong>Gene Architecture</strong><br/>Stacked bar showing the base-pair composition of each gene: CDS (coding), UTR, and introns.<div class='ci-axes'><b>Y-axis:</b> Organism<br/><b>X-axis:</b> Base pairs (bp)</div><div class='ci-tip'>Longer bars = larger genes. Compare CDS proportion across the compared gene models.</div>"),
+                        chart_info_tip("<strong>Gene Architecture</strong><br/>CDS, UTRs and introns in the representative transcript.<div class='ci-axes'><b>Y-axis:</b> Organism<br/><b>X-axis:</b> Base pairs (bp)</div><div class='ci-tip'>Longer bars indicate a longer genomic span of the representative transcript.</div>"),
                         shinycssloaders::withSpinner(
                           ggiraph::girafeOutput("ortho_arch_chart", height = "auto", width = "100%"),
                           color = "#18BC9C", type = 6
@@ -6794,7 +6775,7 @@ fluidPage(
                       div(
                         class = "analytics-chart-wrap",
                         analytics_chart_toolbar("ortho_exon_chart", "ortho_exons_introns.svg", "ortho_exon_order", choices = analytics_exon_order_choices),
-                        chart_info_tip("<strong>Exon &amp; Intron Comparison</strong><br/>Left panel: exon vs intron count. Right panel: exonic vs intronic base pairs.<div class='ci-axes'><b>Left Y-axis:</b> Count<br/><b>Right Y-axis:</b> Base pairs (bp)</div><div class='ci-tip'>Compare structural complexity &mdash; more introns often indicate regulatory complexity.</div>"),
+                        chart_info_tip("<strong>Exon &amp; Intron Comparison</strong><br/>Counts and lengths of exons and introns in the representative transcript.<div class='ci-axes'><b>Count panel:</b> Number of features<br/><b>Length panel:</b> Base pairs (bp)</div>"),
                         shinycssloaders::withSpinner(
                           ggiraph::girafeOutput("ortho_exon_chart", height = "auto", width = "100%"),
                           color = "#18BC9C", type = 6
@@ -6807,7 +6788,7 @@ fluidPage(
                       div(
                         class = "analytics-chart-wrap",
                         analytics_chart_toolbar("ortho_seq_chart", "ortho_sequence_composition.svg", "ortho_seq_order", choices = analytics_seq_order_choices),
-                        chart_info_tip("<strong>Nucleotide Composition</strong><br/>Percentage of each nucleotide (A, T, C, G) per gene. GC% annotated on the right.<div class='ci-axes'><b>Y-axis:</b> Organism<br/><b>X-axis:</b> Percentage (0&ndash;50%)</div><div class='ci-tip'>Higher GC% may indicate thermal stability or coding density.</div>"),
+                        chart_info_tip("<strong>Nucleotide Composition</strong><br/>The summary uses spliced exons when available. GC% is the proportion of G and C among the A, T, C and G bases counted.<div class='ci-axes'><b>Y-axis:</b> Organism<br/><b>X-axis:</b> Percentage (0&ndash;50%)</div>"),
                         shinycssloaders::withSpinner(
                           ggiraph::girafeOutput("ortho_seq_chart", height = "auto", width = "100%"),
                           color = "#18BC9C", type = 6
@@ -6992,8 +6973,8 @@ fluidPage(
                             label = NULL,
                             choices = c(
                               "Loaded order" = "load",
-                              "Organism A-Z" = "organism",
-                              "Similarity to reference (planned)" = "similarity"
+                              "Taxonomic (NCBI lineage)" = "taxonomic",
+                              "Organism A-Z" = "organism"
                             ),
                             selected = "load",
                             width = "100%"

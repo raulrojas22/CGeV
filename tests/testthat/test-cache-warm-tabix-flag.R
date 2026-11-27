@@ -41,3 +41,31 @@ test_that("annotation Tabix warm-up is opt-in across fallback paths", {
     expect_true(cache_domain$warm_annotation_tabix_probe(annotation_path, idx))
     expect_identical(domain_env$probe_calls, 1L)
 })
+
+test_that("cache warm helpers call system.time with gcFirst = FALSE", {
+    domain_env <- new.env(parent = globalenv())
+    domain_env$`%||%` <- function(x, y) {
+        if (is.null(x) || length(x) == 0L) y else x
+    }
+    gc_first_seen <- logical(0)
+    domain_env$system.time <- function(expr, gcFirst = TRUE) {
+        gc_first_seen <<- c(gc_first_seen, isTRUE(gcFirst))
+        base::system.time(expr, gcFirst = gcFirst)
+    }
+    domain_env$is_twobit_file <- function(p) TRUE
+    domain_env$get_twobit_seqnames <- function(p) character(0)
+    domain_env$parse_assembly_report_file <- function(p) list()
+    domain_env$warm_alias_index <- function(org, base_dir = ".") TRUE
+    sys.source(cache_warm_path, envir = domain_env)
+
+    tmp_file <- tempfile()
+    expect_true(file.create(tmp_file))
+    on.exit(unlink(tmp_file), add = TRUE)
+
+    cache_domain <- domain_env$init_cache_warm_domain()
+    expect_true(cache_domain$warm_genome_cache(tmp_file))
+    expect_true(cache_domain$warm_report_cache(tmp_file))
+    expect_true(cache_domain$warm_alias_index("Homo sapiens"))
+    expect_identical(length(gc_first_seen), 3L)
+    expect_true(all(!gc_first_seen))
+})

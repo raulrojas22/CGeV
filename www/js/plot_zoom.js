@@ -358,22 +358,43 @@
     plotContainer.style.setProperty('min-height', safeHeight + 'px', 'important');
   }
 
-  function getTranscriptSvgUniformPreserveAspectRatio() {
-    if (!isCompactVisualMode()) return 'xMidYMid meet';
-    if (isSidebarCollapsed()) return 'xMidYMid meet';
-    return 'xMidYMin meet';
-  }
-
   function getTranscriptSvgVerticalOffset() {
     if (!isCompactVisualMode()) return 0;
     if (isSidebarCollapsed()) return -2;
     return 0;
   }
 
+  function fitResponsiveLabels(svg, stretchFactor) {
+    // Keep locus coordinates and overlaps ahead of repeated flank labels.
+    var selectors = [
+      'text[data-id^="genomic_ruler_label_"]',
+      'text[data-id^="genomic_ruler_overlap|"]',
+      'text[data-id^="genomic_ruler_neighbor|"]',
+      'text[data-id^="genomic_ruler_context_"][data-id*="_tick_"]'
+    ];
+    var labels = selectors.flatMap(function (selector) { return Array.from(svg.querySelectorAll(selector)); });
+    labels.forEach(function (label) { label.removeAttribute('data-responsive-plot-label-hidden'); });
+    if (stretchFactor >= 1 || !labels.length) return;
+
+    var bounds = svg.getBoundingClientRect();
+    if (!bounds.width) return;
+    var shown = [];
+    labels.forEach(function (label) {
+      var box = label.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      if (box.left < bounds.left || box.right > bounds.right || shown.some(function (other) {
+        return box.left < other.right + 4 && box.right + 4 > other.left &&
+          box.top < other.bottom && box.bottom > other.top;
+      })) {
+        label.setAttribute('data-responsive-plot-label-hidden', '');
+      } else {
+        shown.push(box);
+      }
+    });
+  }
+
   function fitItemToAvailableWidth(item) {
     if (!isTranscriptPlotItem(item)) return;
-
-    var isCompactMode = isCompactVisualMode();
 
     var inner = item.querySelector('.girafe_container');
     if (inner) {
@@ -389,24 +410,15 @@
     var svgs = item.querySelectorAll('svg');
     for (var j = 0; j < svgs.length; j++) {
       var svg = svgs[j];
-      var naturalSize = getTranscriptSvgNaturalSize(svg);
       var displayHeight = getTranscriptSvgDisplayHeight(svg);
       syncTranscriptPlotContainerHeight(item, displayHeight);
-      var hostWidth = 0;
-      try {
-        hostWidth = item.getBoundingClientRect().width || 0;
-      } catch (err) {}
-      var shouldUseUniformFit = !!(isCompactMode && naturalSize && hostWidth > 0 && hostWidth < (naturalSize.width - 2));
 
       if (!svg.hasAttribute('data-orig-pa')) {
         svg.setAttribute('data-orig-pa', svg.getAttribute('preserveAspectRatio') || '');
       }
 
-      if (shouldUseUniformFit) {
-        svg.setAttribute('preserveAspectRatio', getTranscriptSvgUniformPreserveAspectRatio());
-      } else {
-        svg.setAttribute('preserveAspectRatio', 'none');
-      }
+      // The card width controls X. The viewBox and display height control Y.
+      svg.setAttribute('preserveAspectRatio', 'none');
 
       svg.style.setProperty('width', '100%', 'important');
       svg.style.setProperty('height', displayHeight > 0 ? (displayHeight + 'px') : '100%', 'important');
@@ -419,13 +431,9 @@
       } else {
         stableSvgZoomHeight(svg, displayHeight);
       }
-      stableSvgZoomWidth(svg, 1);
-
-      if (shouldUseUniformFit) {
-        restoreDecorations(svg);
-      } else {
-        counterScaleDecorations(svg, getWidthFillStretchFactor(svg));
-      }
+      var stretchFactor = getWidthFillStretchFactor(svg);
+      counterScaleDecorations(svg, stretchFactor);
+      fitResponsiveLabels(svg, stretchFactor);
     }
   }
 
@@ -526,10 +534,9 @@
   // All transforms are SVG transforms (in viewBox space) so every counter-scaled
   // element still moves proportionally with the zoom — it just doesn't stretch.
   function counterScaleDecorations(svg, factor) {
-    if (factor <= 1.0) { restoreDecorations(svg); return; }
-
     // Clear previous counter-scale before re-applying (handles factor change)
     restoreDecorations(svg);
+    if (!(factor > 0) || Math.abs(factor - 1) < 0.01) return;
 
     var inv = 1 / factor;
 
@@ -637,8 +644,13 @@
   // ── Fix a single girafeOutput to a specific pixel height ────────────────────
   function stretchItem(item, naturalH, factor) {
     if (!(naturalH > 0)) return;
-    syncTranscriptPlotContainerHeight(item, naturalH);
     item.setAttribute('data-natural-h', naturalH);
+    if (isTranscriptPlotItem(item)) {
+      // The drawing's CSS width already includes the zoom. Refit decorations
+      // to the current width even when the viewport changes at the same zoom.
+      fitItemToAvailableWidth(item);
+      return;
+    }
     item.style.setProperty('height', naturalH + 'px', 'important');
 
     // Kill padding-bottom on inner div (this is what makes the plot grow tall)
@@ -699,7 +711,6 @@
 
     if (isTranscriptPlotItem(item)) {
       var svg = item.querySelector('svg[viewBox]');
-      if (svg) stableSvgZoomWidth(svg, factor);
       var displayHeight = svg ? getTranscriptSvgDisplayHeight(svg) : 0;
       var baseHeight = isCompactVisualMode()
         ? COMPACT_PLOT_CONTAINER_HEIGHT
@@ -758,7 +769,7 @@
 
       if (factor <= 1.0) {
         // ── Reset ─────────────────────────────────────────────────────────────
-        container.style.width = '';
+        container.style.removeProperty('--plot-drawing-width');
         for (var i = 0; i < items.length; i++) restoreItem(items[i]);
 
       } else {
@@ -771,8 +782,8 @@
             items[i].setAttribute('data-natural-h', h || 0);
           }
         }
-        // Now widen
-        container.style.width = (factor * 100) + '%';
+        // Only the plot drawing grows. Card headers and footers stay in view.
+        container.style.setProperty('--plot-drawing-width', (factor * 100) + '%');
         // Fix heights + stretch + counter-scale decorations
         for (var i = 0; i < items.length; i++) {
           var nh = parseFloat(items[i].getAttribute('data-natural-h')) || 0;
@@ -879,6 +890,9 @@
       scheduleFabSync();
       scheduleResponsiveRefit();
     }, { passive: true });
+    document.addEventListener('cgv:genomic-context-visibility', function () {
+      scheduleResponsiveRefit();
+    });
     document.addEventListener('shown.bs.tab', function () {
       scheduleFabSync();
       scheduleResponsiveRefit();

@@ -4,7 +4,6 @@
     session_deferred <- make_session_deferred(session)
     session_later <- session_deferred$later
     session_guard <- session_deferred$guard
-    session_alive <- session_guard(function() TRUE)
 
     session_t0 <- app_perf_now()
     session_token <- as.character(session$token %||% "unknown")
@@ -250,7 +249,6 @@
         path_mtime <- if (!is.null(path_info) && nrow(path_info) > 0L) as.character(as.numeric(path_info$mtime[[1L]] %||% NA_real_)) else ""
         c(
             prefix,
-            as.character(ctx$plot_id %||% ""),
             as.character(ctx$organism_name %||% ""),
             path_norm,
             path_size,
@@ -269,7 +267,7 @@
                                           bin_info = NULL,
                                           extra_args = character(0)) {
         parts <- c(
-            "lastz-align-v2",
+            "lastz-align-v3",
             as.character(mode %||% "lastz"),
             as.character(format_name %||% ""),
             lastz_binary_fingerprint(bin_info),
@@ -278,14 +276,16 @@
             lastz_ctx_cache_parts(query_ctx, "qry")
         )
         if (requireNamespace("digest", quietly = TRUE)) {
-            return(paste0("lastz-align-v2-", digest::digest(parts, algo = "sha256")))
+            return(paste0("lastz-align-v3-", digest::digest(parts, algo = "sha256")))
         }
-        stable_short_cache_key("lastz-align-v2", parts)
+        stable_short_cache_key("lastz-align-v3", parts)
     }
 
     get_lastz_alignment_cached_result <- function(cache_key, reference_ctx = NULL, query_ctx = NULL) {
         cached <- cache_env_get(lastzAlignmentResultCache, cache_key, default = NULL)
-        if (!is.null(cached)) return(cached)
+        if (!is.null(cached)) {
+            return(rebind_lastz_alignment_result(cached, reference_ctx = reference_ctx, query_ctx = query_ctx))
+        }
         cached <- tryCatch(
             lastz_disk_cache_get(cache_key, reference_ctx = reference_ctx, query_ctx = query_ctx),
             error = function(e) NULL
@@ -298,6 +298,7 @@
                 max_size = read_lastz_cache_max_entries(),
                 max_bytes = read_lastz_cache_max_bytes()
             )
+            cached <- rebind_lastz_alignment_result(cached, reference_ctx = reference_ctx, query_ctx = query_ctx)
         }
         cached
     }
@@ -345,23 +346,32 @@
             if (is.list(cached)) {
                 return(promises::promise_resolve(list(qid = qid, cache_key = cache_key, cache_hit = TRUE, run = cached)))
             }
-            lastz_future_promise({
-                result <- tryCatch(
-                    run_cached_canonical_lastz(
-                        cache_key = cache_key,
-                        reference_ctx = reference_ctx,
-                        query_ctx = query_ctx,
-                        engine = "lastz"
-                    ),
-                    error = function(e) list(
-                        status = "engine_error",
-                        stderr = conditionMessage(e),
-                        blocks = data.frame(stringsAsFactors = FALSE),
-                        segments = data.frame(stringsAsFactors = FALSE)
-                    )
-                )
-                list(qid = qid, cache_key = cache_key, cache_hit = FALSE, run = result)
-            }, seed = FALSE)
+            force(qid); force(cache_key)
+            lastz_future_promise(
+                lastz_canonical_future_worker(
+                    cache_key = cache_key,
+                    reference_ctx = reference_ctx,
+                    query_ctx = query_ctx,
+                    engine = engine,
+                    extra_args = extra_args,
+                    base_dir = base_dir,
+                    app_dir = app_dir,
+                    include_query_seq_debug = include_query_seq_debug,
+                    empty_fields = empty_fields
+                ),
+                envir = baseenv(),
+                globals = lastz_canonical_future_globals(
+                    cache_key = cache_key,
+                    reference_ctx = reference_ctx,
+                    query_ctx = query_ctx,
+                    engine = "lastz",
+                    empty_fields = c("blocks", "segments")
+                ),
+                packages = character(),
+                seed = FALSE
+            ) %...>% (function(worker_res) {
+                list(qid = qid, cache_key = cache_key, cache_hit = FALSE, run = worker_res$run)
+            })
         })
         names(jobs) <- query_ids
         promises::promise_all(.list = jobs) %...>% (session_guard(function(payloads) {
@@ -870,7 +880,7 @@
         if (length(ids_chr) == 0L || length(transcript_blocks) == 0L) {
             return(invisible(FALSE))
         }
-        dispatch <- work_view_guard(function() {
+        dispatch <- function() {
             payloads <- build_plot_metrics_group_payloads(
                 context = context,
                 plot_ids = ids_chr,
@@ -886,7 +896,7 @@
             )
             cache_metrics_payloads(context = context, plot_ids = ids_chr, payloads = payloads, plot_signatures = plot_signatures)
             invisible(NULL)
-        })
+        }
         # Large groups used to monopolize the Shiny event loop before the first
         # visible card could paint. Keep every metric, but let the canonical card
         # and its sequence-composition footer reach the browser first. The paint
@@ -1202,7 +1212,7 @@
             tryCatch({
                 lastz_future_promise({
                     TRUE
-                }, seed = TRUE) %...>% (session_guard(function(ok) {
+                }, envir = baseenv(), globals = FALSE, packages = character(), seed = TRUE) %...>% (session_guard(function(ok) {
                     app_perf_mark(warm_perf, "ready", "STRING_PREWARM")
                     invisible(ok)
                 })) %...!% (session_guard(function(e) {
@@ -1224,27 +1234,7 @@
     }
     orthoExternalRescueState <- new.env(parent = emptyenv())
     orthoExternalRescueState$id <- ""
-    capture_orthologous_cancellation_owner <- function(source_key = NULL) {
-        if (!isTRUE(session_alive())) return(NULL)
-        current <- get_search_run_mode_state("orthologous")$mode_state
-        pending_id <- stateHelpersDomain$get_search_request_id("orthologous")
-        payload <- searchRequestPayload$orthologous
-        operation_matches <- is.null(source_key) || identical(current$source_key, source_key)
-        request_matches <- is.null(source_key) || (is.list(payload) &&
-            identical(payload$id, pending_id) && identical(payload$source_key, source_key))
-        list(operation_id = if (operation_matches) current$id else NULL,
-             request_id = if (request_matches) pending_id else NULL,
-             rescue_id = if (operation_matches) orthoExternalRescueState$id else NULL)
-    }
-    # Callers must capture their owner at the intent boundary, or select the
-    # outgoing source explicitly. Never discover a replacement owner here.
-    cancel_orthologous_background_rescue <- function(reason, owner) {
-        if (!isTRUE(session_alive()) || !is.list(owner)) return(invisible(FALSE))
-        if (!is.null(owner$operation_id)) cancel_search_operation("orthologous", owner$operation_id)
-        if (!is.null(owner$request_id)) cancel_search_operation("orthologous", owner$request_id)
-        if (is.null(owner$rescue_id) || !identical(orthoExternalRescueState$id, owner$rescue_id)) {
-            return(invisible(FALSE))
-        }
+    cancel_orthologous_background_rescue <- function(reason = "user_action") {
         reason_txt <- tolower(trimws(as.character(reason %||% "user_action")))
         reason_txt <- gsub("[^a-z0-9_]+", "_", reason_txt)
         if (!nzchar(reason_txt)) {
@@ -1262,9 +1252,6 @@
     batchSearchMode <- reactiveVal("")
     batchSearchRemaining <- reactiveVal(0L)
     batchSearchQueue <- reactiveVal(character())
-    searchBatchOwner <- new.env(parent = emptyenv())
-    searchBatchOwner$generation <- 0
-    searchOperationBatch <- new.env(parent = emptyenv())
     homoBatchSummary <- reactiveVal(list(
         active = FALSE,
         total = 0L,
@@ -1285,8 +1272,6 @@
     pendingLocalSessionDeleteName <- reactiveVal("")
     pendingPlotDeletePanel <- reactiveVal("")
     pendingPlotDeleteId <- reactiveVal("")
-    pendingPlotDeleteOwner <- reactiveVal(NULL)
-    nextPlotDeleteIntent <- 0
     pendingClearActivePanel <- reactiveVal("homologous")
     homoSearchObserverRef <- reactiveVal(NULL)
     orthoSearchObserverRef <- reactiveVal(NULL)
@@ -1302,6 +1287,33 @@
     pendingPreparedSearchHomo <- reactiveVal(NULL)
     pendingPreparedSearchOrtho <- reactiveVal(NULL)
     pendingPartialGeneAliasConfirmation <- reactiveVal(NULL)
+    forceExternalAliasNextSearch <- reactiveVal(list(homologous = character(0), orthologous = character(0)))
+    mark_external_alias_search_for_gene <- function(mode, gene) {
+        mode_txt <- tolower(trimws(as.character(mode %||% "")))
+        gene_txt <- tolower(trimws(as.character(gene %||% "")))
+        if (!mode_txt %in% c("homologous", "orthologous") || !nzchar(gene_txt)) {
+            return(invisible(FALSE))
+        }
+        state <- forceExternalAliasNextSearch()
+        state[[mode_txt]] <- unique(c(as.character(state[[mode_txt]] %||% character(0)), gene_txt))
+        forceExternalAliasNextSearch(state)
+        invisible(TRUE)
+    }
+    consume_external_alias_search_for_gene <- function(mode, gene) {
+        mode_txt <- tolower(trimws(as.character(mode %||% "")))
+        gene_txt <- tolower(trimws(as.character(gene %||% "")))
+        if (!mode_txt %in% c("homologous", "orthologous") || !nzchar(gene_txt)) {
+            return(FALSE)
+        }
+        state <- forceExternalAliasNextSearch()
+        pending <- as.character(state[[mode_txt]] %||% character(0))
+        hit <- gene_txt %in% pending
+        if (isTRUE(hit)) {
+            state[[mode_txt]] <- setdiff(pending, gene_txt)
+            forceExternalAliasNextSearch(state)
+        }
+        isTRUE(hit)
+    }
     # Organism-lock (homologous): tracks the species_id whose results are on screen
     lastConfirmedHomoSpeciesId <- reactiveVal("")
     lastConfirmedHomoDataMode <- reactiveVal("")
@@ -1321,8 +1333,6 @@
     ncbiQueueOrtho          <- reactiveVal(list())
     ncbiDownloadStatusOrtho <- reactiveVal(list(state = "idle", pct = 0, msg = ""))
     orthoPreparedNcbiOrganisms <- reactiveVal(list())
-    # Preparation identity uses queue accessions/registry IDs, never display labels.
-    orthoPreparedNcbiSourceIds <- reactiveVal(character(0))
     orthoPreparedUploadOrganisms <- reactiveVal(list())
     # Persist NCBI file paths so gene search can access them
     ncbiAnnotationPathHomo  <- reactiveVal(NULL)
@@ -1335,8 +1345,7 @@
 
     stateHelpersDomain <- init_server_state_helpers_domain(
         autocompleteBuildEpochs_rv = autocompleteBuildEpochs,
-        searchRunState_rv = searchRunState,
-        session_alive = function() isTRUE(session_alive())
+        searchRunState_rv = searchRunState
     )
     parse_positive_int_env <- stateHelpersDomain$parse_positive_int_env
     get_autocomplete_epoch <- stateHelpersDomain$get_autocomplete_epoch
@@ -1344,182 +1353,8 @@
     cancel_autocomplete_background <- stateHelpersDomain$cancel_autocomplete_background
     compose_autocomplete_still_valid <- stateHelpersDomain$compose_autocomplete_still_valid
     get_search_run_mode_state <- stateHelpersDomain$get_search_run_mode_state
-    # One producer for request/operation ownership, source history and preparation.
-    # Keep the existing mode::identifier|identifier convention, including order
-    # for prepared/uploaded sources; scientific metadata and cache keys are untouched.
-    orthologous_search_source_key <- function(mode = NULL, ncbi_ids = NULL, preloaded_ids = NULL) {
-        if (!isTRUE(session_alive())) return(NULL)
-        isolate({
-            mode <- as.character(mode %||% input$ortho_data_mode %||% "")
-            sources <- character(0)
-            if (mode %in% c("preloaded", "mixed")) {
-                ids <- if (is.null(preloaded_ids)) input$ortho_preloaded_species else preloaded_ids
-                sources <- sort(unique(as.character(ids %||% character(0))))
-            }
-            if (mode %in% c("upload", "mixed")) {
-                sources <- c(sources, as.character(input$files$datapath %||% character(0)),
-                    as.character(input$genome_fasta_ortho$datapath %||% character(0)))
-            }
-            if (mode %in% c("ncbi", "mixed")) {
-                ids <- if (is.null(ncbi_ids)) orthoPreparedNcbiSourceIds() else ncbi_ids
-                sources <- c(sources, as.character(ids))
-            }
-            paste(mode, paste(sources, collapse = "|"), sep = "::")
-        })
-    }
-    begin_search_run <- function(mode, fingerprint = "", duplicate_window_sec = 1.2, request_id = NULL) {
-        if (!isTRUE(session_alive())) return(list(ok = FALSE, reason = "closed"))
-        source_key <- if (identical(mode, "orthologous")) orthologous_search_source_key() else ""
-        stateHelpersDomain$begin_search_run(mode, fingerprint, duplicate_window_sec, request_id,
-                                           source_key = source_key)
-    }
+    begin_search_run <- stateHelpersDomain$begin_search_run
     finish_search_run <- stateHelpersDomain$finish_search_run
-    request_search_run <- function(mode) {
-        request <- stateHelpersDomain$request_search_run(mode)
-        if (isTRUE(request$ok) && identical(mode, "orthologous")) {
-            searchRequestPayload$orthologous <- list(id = request$id, origin = "local",
-                source_key = orthologous_search_source_key(),
-                preparation_token = isolate(searchPreparationTokenOrtho()))
-        }
-        if (identical(request$reason, "active")) {
-            context <- if (identical(mode, "orthologous")) "Cross-Species Gene Search" else "Multi-Gene Search"
-            emit_popup_status(context, "A gene search is already running. Please wait for it to finish.", tone = "info", clear = FALSE)
-        }
-        request
-    }
-    search_request_is_current <- stateHelpersDomain$search_request_is_current
-    owns_search_run <- stateHelpersDomain$owns_search_run
-    release_search_admission <- stateHelpersDomain$release_search_admission
-    start_search_child <- stateHelpersDomain$start_search_child
-    take_search_event <- function(mode, action_count, dispatch) {
-        id <- stateHelpersDomain$take_search_event(mode, action_count, dispatch)
-        if (is.null(id) && isTRUE(get_search_run_mode_state(mode)$mode_state$active)) {
-            context <- if (identical(mode, "orthologous")) "Cross-Species Gene Search" else "Multi-Gene Search"
-            emit_popup_status(context, "A gene search is already running. Please wait for it to finish.", tone = "info", clear = FALSE)
-        }
-        id
-    }
-    search_operation_guard <- function(mode, id, callback, cleanup = function() NULL, terminal = FALSE) {
-        force(callback)
-        stateHelpersDomain$guard_search_continuation(mode, id,
-            session_guard(function(...) shiny::isolate(callback(...))), cleanup, terminal)
-    }
-    search_future_promise <- function(mode, id, expr, ..., envir = parent.frame(),
-                                      queue = promises::future_promise_queue()) {
-        force(mode); force(id); force(envir)
-        expr <- substitute(expr)
-        force(list(...))
-        # Match future_promise's lazy capture and shared scheduling. The ownership
-        # check belongs at submission, when a formerly busy worker becomes free.
-        job <- future::future(expr, envir = envir, substitute = FALSE, ..., lazy = TRUE)
-        promises::promise(function(resolve, reject) {
-            queue$schedule_work(function() {
-                if (!owns_search_run(mode, id)) {
-                    resolve(NULL)
-                    return(promises::promise_resolve(NULL))
-                }
-                resolve(job)
-                job
-            })
-        })
-    }
-    # A deferred dispatch carries its original request through execute_*().
-    searchDispatchContext <- new.env(parent = emptyenv())
-    searchRequestPayload <- new.env(parent = emptyenv())
-    search_event_payload <- function(mode, request_id, gene) {
-        if (!isTRUE(session_alive())) return(NULL)
-        payload <- searchRequestPayload[[mode]]
-        if (is.list(payload) && identical(payload$id, request_id)) {
-            if (identical(mode, "orthologous") &&
-                (!identical(payload$source_key, orthologous_search_source_key()) ||
-                 !identical(payload$preparation_token, isolate(searchPreparationTokenOrtho())))) {
-                stateHelpersDomain$cancel_search_request(mode, request_id)
-                return(NULL)
-            }
-            if (identical(payload$origin, "global_batch") &&
-                !identical(payload$batch_id, searchBatchOwner$generation)) {
-                stateHelpersDomain$cancel_search_request(mode, request_id)
-                return(NULL)
-            }
-            payload$gene <- payload$gene %||% gene
-            return(payload)
-        }
-        payload <- list(id = request_id, gene = gene, origin = "local")
-        if (identical(mode, "orthologous")) {
-            payload$source_key <- orthologous_search_source_key()
-            payload$preparation_token <- isolate(searchPreparationTokenOrtho())
-            searchRequestPayload$orthologous <- payload
-        }
-        payload
-    }
-    bind_search_batch_owner <- function(mode, id, origin) {
-        if (!identical(origin, "global_batch")) {
-            searchBatchOwner$generation <- searchBatchOwner$generation + 1
-            batchSearchMode(""); batchSearchRemaining(0L); batchSearchQueue(character())
-            reset_homo_batch_summary()
-        }
-        generation <- searchBatchOwner$generation
-        searchOperationBatch[[mode]] <- list(id = id, generation = generation)
-        generation
-    }
-    schedule_search_dispatch <- function(mode, callback, delay = 0, request_id = NULL) {
-        if (is.null(request_id)) {
-            request <- request_search_run(mode)
-            if (!isTRUE(request$ok)) return(invisible(FALSE))
-            request_id <- request$id
-        }
-        if (!search_request_is_current(mode, request_id)) return(invisible(FALSE))
-        id <- request_id
-        dispatch <- session_guard(function() {
-            if (!search_request_is_current(mode, id)) return(invisible(NULL))
-            old <- searchDispatchContext[[mode]]
-            searchDispatchContext[[mode]] <- id
-            on.exit(searchDispatchContext[[mode]] <- old, add = TRUE)
-            callback()
-        })
-        if (delay > 0 && requireNamespace("later", quietly = TRUE)) {
-            session_later(dispatch, delay = delay)
-        } else dispatch()
-        invisible(TRUE)
-    }
-    # Internal only. This invalidates ownership, never committed results or workers.
-    cancel_search_operation <- function(mode, id) {
-        changed <- stateHelpersDomain$cancel_search_run(mode, id)
-        if (isTRUE(changed) && isTRUE(session_alive())) {
-            state <- preparation_state_for_mode(mode)
-            pending <- isolate(state$pending())
-            if (is.list(pending) && identical(pending$request_id, id)) state$pending(NULL)
-            batch <- searchOperationBatch[[mode]]
-            payload <- searchRequestPayload[[mode]]
-            if (is.list(payload) && identical(payload$id, id) && identical(payload$origin, "global_batch")) {
-                batch <- list(id = id, generation = payload$batch_id)
-            }
-            if (is.list(batch) && identical(batch$id, id) &&
-                identical(batch$generation, searchBatchOwner$generation)) {
-                searchBatchOwner$generation <- searchBatchOwner$generation + 1
-                batchSearchMode(""); batchSearchRemaining(0L); batchSearchQueue(character())
-                reset_homo_batch_summary()
-            }
-        }
-        invisible(changed)
-    }
-    # Work restoration advances both preparation generations. A change in only
-    # one mode must not suppress independent view work belonging to the other.
-    # Independent shared-cache producers continue; only obsolete session writes stop.
-    work_view_guard <- function(callback, cleanup = function() NULL) {
-        force(callback); force(cleanup)
-        tokens <- if (isTRUE(session_alive())) isolate(list(
-            homologous = searchPreparationTokenHomo(), orthologous = searchPreparationTokenOrtho())) else NULL
-        guarded <- session_guard(function(...) {
-            shiny::isolate({
-                if (is.null(tokens) || (!identical(tokens$homologous, searchPreparationTokenHomo()) &&
-                    !identical(tokens$orthologous, searchPreparationTokenOrtho()))) return(NULL)
-                callback(...)
-            })
-        })
-        function(...) {on.exit(cleanup(), add = TRUE); guarded(...)}
-    }
-
     secondary_work_initial_delay_sec <- app_env_int(
         "APP_SECONDARY_WORK_INITIAL_DELAY_MS",
         2500L,
@@ -2300,58 +2135,98 @@
             df_blocks$qry_axis_s
         )
         df_ord <- df_blocks[ord, , drop = FALSE]
-        keep <- logical(nrow(df_ord))
-        kept_ranges <- list()
-        for (ii in seq_len(nrow(df_ord))) {
-            cur <- df_ord[ii, , drop = FALSE]
-            cur_ref_len <- max(1, as.numeric(cur$ref_e) - as.numeric(cur$ref_s) + 1)
-            cur_qry_len <- max(1, as.numeric(cur$qry_axis_e) - as.numeric(cur$qry_axis_s) + 1)
-            cur_identity <- suppressWarnings(as.numeric(cur$identity_num))
-            cur_align <- suppressWarnings(as.numeric(cur$align_num))
-            cur_score <- suppressWarnings(as.numeric(cur$score_num))
-            cur_strand <- trimws(as.character(cur$strand_state %||% "forward"))
-            is_shadowed <- FALSE
-            if (length(kept_ranges) > 0L) {
-                for (kr in kept_ranges) {
-                    if (!identical(cur_strand, kr$strand)) {
-                        next
-                    }
-                    ref_ov <- max(0, min(as.numeric(cur$ref_e), kr$ref_e) - max(as.numeric(cur$ref_s), kr$ref_s) + 1)
-                    qry_ov <- max(0, min(as.numeric(cur$qry_axis_e), kr$qry_e) - max(as.numeric(cur$qry_axis_s), kr$qry_s) + 1)
-                    ref_cover <- ref_ov / cur_ref_len
-                    qry_cover <- qry_ov / cur_qry_len
-                    stronger_identity <- is.finite(kr$identity) &&
-                        (!is.finite(cur_identity) || kr$identity >= (cur_identity - identity_slack))
-                    stronger_support <- (
-                        (is.finite(kr$align) && !is.finite(cur_align)) ||
-                        (is.finite(kr$align) && is.finite(cur_align) && kr$align >= cur_align) ||
-                        (is.finite(kr$score) && is.finite(cur_score) && kr$score >= cur_score)
-                    )
-                    cover_ok <- ref_cover >= containment_threshold &&
-                        (
-                            !isTRUE(require_query_containment) ||
-                                qry_cover >= containment_threshold
-                        )
-                    if (cover_ok &&
-                        stronger_identity &&
-                        stronger_support) {
-                        is_shadowed <- TRUE
-                        break
+        n <- nrow(df_ord)
+
+        ref_s <- as.numeric(df_ord$ref_s)
+        ref_e <- as.numeric(df_ord$ref_e)
+        qry_s <- as.numeric(df_ord$qry_axis_s)
+        qry_e <- as.numeric(df_ord$qry_axis_e)
+        ref_len <- pmax(1, ref_e - ref_s + 1)
+        qry_len <- pmax(1, qry_e - qry_s + 1)
+        id_num <- suppressWarnings(as.numeric(df_ord$identity_num))
+        al_num <- suppressWarnings(as.numeric(df_ord$align_num))
+        sc_num <- suppressWarnings(as.numeric(df_ord$score_num))
+        id_fin <- is.finite(id_num)
+        al_fin <- is.finite(al_num)
+        sc_fin <- is.finite(sc_num)
+        strand_vec <- trimws(as.character(df_ord$strand_state %||% rep("forward", n)))
+
+        keep <- logical(n)
+        req_qry <- isTRUE(require_query_containment)
+        strand_groups <- split(seq_len(n), strand_vec)
+        for (g_idx in strand_groups) {
+            gn <- length(g_idx)
+            if (gn == 1L) {
+                keep[[g_idx[[1L]]]] <- TRUE
+                next
+            }
+            k_ref_s <- numeric(gn)
+            k_ref_e <- numeric(gn)
+            k_qry_s <- numeric(gn)
+            k_qry_e <- numeric(gn)
+            k_id <- numeric(gn)
+            k_al <- numeric(gn)
+            k_sc <- numeric(gn)
+            k_id_fin <- logical(gn)
+            k_al_fin <- logical(gn)
+            k_sc_fin <- logical(gn)
+            k_n <- 0L
+
+            for (ii in g_idx) {
+                is_shadowed <- FALSE
+                if (k_n > 0L) {
+                    kk <- seq_len(k_n)
+                    c_rs <- ref_s[[ii]]
+                    c_re <- ref_e[[ii]]
+                    ref_ov <- pmin(c_re, k_ref_e[kk]) - pmax(c_rs, k_ref_s[kk]) + 1
+                    ref_ok <- ref_ov > 0 & (ref_ov / ref_len[[ii]]) >= containment_threshold
+                    if (any(ref_ok)) {
+                        cand <- kk[ref_ok]
+                        if (req_qry) {
+                            c_qs <- qry_s[[ii]]
+                            c_qe <- qry_e[[ii]]
+                            qry_ov <- pmin(c_qe, k_qry_e[cand]) - pmax(c_qs, k_qry_s[cand]) + 1
+                            qry_ok <- qry_ov > 0 & (qry_ov / qry_len[[ii]]) >= containment_threshold
+                            cand <- cand[qry_ok]
+                        }
+                        if (length(cand) > 0L) {
+                            strong_id <- if (id_fin[[ii]]) {
+                                k_id_fin[cand] & (k_id[cand] >= (id_num[[ii]] - identity_slack))
+                            } else {
+                                k_id_fin[cand]
+                            }
+                            if (any(strong_id)) {
+                                cand <- cand[strong_id]
+                                c_al_f <- al_fin[[ii]]
+                                c_sc_f <- sc_fin[[ii]]
+                                strong_sup <- if (c_al_f) {
+                                    (k_al_fin[cand] & (k_al[cand] >= al_num[[ii]])) |
+                                        (c_sc_f & k_sc_fin[cand] & (k_sc[cand] >= sc_num[[ii]]))
+                                } else {
+                                    k_al_fin[cand] |
+                                        (c_sc_f & k_sc_fin[cand] & (k_sc[cand] >= sc_num[[ii]]))
+                                }
+                                if (any(strong_sup)) {
+                                    is_shadowed <- TRUE
+                                }
+                            }
+                        }
                     }
                 }
-            }
-            if (!is_shadowed) {
-                keep[ii] <- TRUE
-                kept_ranges[[length(kept_ranges) + 1L]] <- list(
-                    ref_s = as.numeric(cur$ref_s),
-                    ref_e = as.numeric(cur$ref_e),
-                    qry_s = as.numeric(cur$qry_axis_s),
-                    qry_e = as.numeric(cur$qry_axis_e),
-                    strand = cur_strand,
-                    identity = cur_identity,
-                    align = cur_align,
-                    score = cur_score
-                )
+                if (!is_shadowed) {
+                    keep[[ii]] <- TRUE
+                    k_n <- k_n + 1L
+                    k_ref_s[[k_n]] <- ref_s[[ii]]
+                    k_ref_e[[k_n]] <- ref_e[[ii]]
+                    k_qry_s[[k_n]] <- qry_s[[ii]]
+                    k_qry_e[[k_n]] <- qry_e[[ii]]
+                    k_id[[k_n]] <- id_num[[ii]]
+                    k_al[[k_n]] <- al_num[[ii]]
+                    k_sc[[k_n]] <- sc_num[[ii]]
+                    k_id_fin[[k_n]] <- id_fin[[ii]]
+                    k_al_fin[[k_n]] <- al_fin[[ii]]
+                    k_sc_fin[[k_n]] <- sc_fin[[ii]]
+                }
             }
         }
         df_keep <- df_ord[keep, , drop = FALSE]
@@ -2382,55 +2257,80 @@
             ref_end
         )
         df_ord <- df_blocks[ord, , drop = FALSE]
+        n <- nrow(df_ord)
         ref_start <- ref_start[ord]
         ref_end <- ref_end[ord]
+        ref_len <- pmax(1, ref_end - ref_start + 1)
         identity_num <- identity_num[ord]
         align_num <- align_num[ord]
         score_num <- score_num[ord]
-        strand_state <- trimws(as.character(df_ord$strand_state %||% "forward"))
-        keep <- logical(nrow(df_ord))
-        kept_ranges <- list()
-        for (ii in seq_len(nrow(df_ord))) {
-            cur_start <- ref_start[[ii]]
-            cur_end <- ref_end[[ii]]
-            cur_len <- max(1, cur_end - cur_start + 1)
-            cur_identity <- identity_num[[ii]]
-            cur_align <- align_num[[ii]]
-            cur_score <- score_num[[ii]]
-            cur_strand <- strand_state[[ii]]
-            is_shadowed <- FALSE
-            if (length(kept_ranges) > 0L) {
-                for (kr in kept_ranges) {
-                    if (isTRUE(respect_strand) && !identical(cur_strand, kr$strand)) {
-                        next
-                    }
-                    ref_ov <- max(0, min(cur_end, kr$ref_e) - max(cur_start, kr$ref_s) + 1)
-                    ref_cover <- ref_ov / cur_len
-                    stronger_identity <- is.finite(kr$identity) &&
-                        (!is.finite(cur_identity) || kr$identity >= (cur_identity - identity_slack))
-                    stronger_support <- (
-                        (is.finite(kr$align) && !is.finite(cur_align)) ||
-                        (is.finite(kr$align) && is.finite(cur_align) && kr$align >= cur_align) ||
-                        (is.finite(kr$score) && is.finite(cur_score) && kr$score >= cur_score)
-                    )
-                    if (ref_cover >= containment_threshold &&
-                        stronger_identity &&
-                        stronger_support) {
-                        is_shadowed <- TRUE
-                        break
+        id_fin <- is.finite(identity_num)
+        al_fin <- is.finite(align_num)
+        sc_fin <- is.finite(score_num)
+        strand_state <- trimws(as.character(df_ord$strand_state %||% rep("forward", n)))
+
+        keep <- logical(n)
+        groups <- if (isTRUE(respect_strand)) split(seq_len(n), strand_state) else list(seq_len(n))
+        for (g_idx in groups) {
+            gn <- length(g_idx)
+            if (gn == 1L) {
+                keep[[g_idx[[1L]]]] <- TRUE
+                next
+            }
+            k_ref_s <- numeric(gn)
+            k_ref_e <- numeric(gn)
+            k_id <- numeric(gn)
+            k_al <- numeric(gn)
+            k_sc <- numeric(gn)
+            k_id_fin <- logical(gn)
+            k_al_fin <- logical(gn)
+            k_sc_fin <- logical(gn)
+            k_n <- 0L
+
+            for (ii in g_idx) {
+                is_shadowed <- FALSE
+                if (k_n > 0L) {
+                    kk <- seq_len(k_n)
+                    c_rs <- ref_start[[ii]]
+                    c_re <- ref_end[[ii]]
+                    ref_ov <- pmin(c_re, k_ref_e[kk]) - pmax(c_rs, k_ref_s[kk]) + 1
+                    ref_ok <- ref_ov > 0 & (ref_ov / ref_len[[ii]]) >= containment_threshold
+                    if (any(ref_ok)) {
+                        cand <- kk[ref_ok]
+                        strong_id <- if (id_fin[[ii]]) {
+                            k_id_fin[cand] & (k_id[cand] >= (identity_num[[ii]] - identity_slack))
+                        } else {
+                            k_id_fin[cand]
+                        }
+                        if (any(strong_id)) {
+                            cand <- cand[strong_id]
+                            c_al_f <- al_fin[[ii]]
+                            c_sc_f <- sc_fin[[ii]]
+                            strong_sup <- if (c_al_f) {
+                                (k_al_fin[cand] & (k_al[cand] >= align_num[[ii]])) |
+                                    (c_sc_f & k_sc_fin[cand] & (k_sc[cand] >= score_num[[ii]]))
+                            } else {
+                                k_al_fin[cand] |
+                                    (c_sc_f & k_sc_fin[cand] & (k_sc[cand] >= score_num[[ii]]))
+                            }
+                            if (any(strong_sup)) {
+                                is_shadowed <- TRUE
+                            }
+                        }
                     }
                 }
-            }
-            if (!is_shadowed) {
-                keep[[ii]] <- TRUE
-                kept_ranges[[length(kept_ranges) + 1L]] <- list(
-                    ref_s = cur_start,
-                    ref_e = cur_end,
-                    strand = cur_strand,
-                    identity = cur_identity,
-                    align = cur_align,
-                    score = cur_score
-                )
+                if (!is_shadowed) {
+                    keep[[ii]] <- TRUE
+                    k_n <- k_n + 1L
+                    k_ref_s[[k_n]] <- ref_start[[ii]]
+                    k_ref_e[[k_n]] <- ref_end[[ii]]
+                    k_id[[k_n]] <- identity_num[[ii]]
+                    k_al[[k_n]] <- align_num[[ii]]
+                    k_sc[[k_n]] <- score_num[[ii]]
+                    k_id_fin[[k_n]] <- id_fin[[ii]]
+                    k_al_fin[[k_n]] <- al_fin[[ii]]
+                    k_sc_fin[[k_n]] <- sc_fin[[ii]]
+                }
             }
         }
         df_keep <- df_ord[keep, , drop = FALSE]
@@ -3561,7 +3461,7 @@
                         ),
                         inherit.aes = FALSE,
                         color    = axis_color,
-                        size     = 3.0,
+                        size     = 3.2,
                         fontface = "bold"
                     )
                 }
@@ -3573,7 +3473,7 @@
                 label    = locus_label,
                 hjust    = 0.5,
                 vjust    = 1,
-                size     = 3.8,
+                size     = 4.2,
                 fontface = "bold",
                 color    = axis_color
             ) +
@@ -4070,6 +3970,7 @@
             payload <- list(
                 gene = gene,
                 plot_gene = plot_gene,
+                display_query = if (tolower(query_txt) %in% tolower(c(gene, alias_values))) query_txt else gene,
                 local_gene_id = local_gene_id,
                 local_symbol = local_symbol,
                 term_type = term_type,
@@ -4144,19 +4045,36 @@
                 )
             )
             if (identical(mode, "homologous")) {
-                tags$label(
+                checkbox_id <- paste0("partial-gene-locus-", i)
+                tags$div(
                     class = paste("partial-gene-suggestion-option", if (is_exact) "partial-gene-suggestion-item--exact" else ""),
                     `data-gene-match-item` = "true",
                     `data-search-text` = paste(gene, alias_names, local_gene_id, local_symbol, source_label, source_preview),
                     `data-exact-match` = if (is_exact) "true" else "false",
                     tags$input(
-                        type = "checkbox",
+                        type = "checkbox", id = checkbox_id,
                         class = "partial-gene-suggestion-check",
                         value = plot_gene,
                         `data-gene` = gene,
                         `data-resolution` = payload_json
                     ),
-                    suggestion_copy
+                    tags$div(
+                        class = "partial-gene-suggestion-body",
+                        tags$label(`for` = checkbox_id, suggestion_copy),
+                        if (length(alias_values)) {
+                            label_choices <- unique(c(payload$display_query, gene, alias_values))
+                            label_choices <- label_choices[!duplicated(tolower(label_choices))]
+                            select_id <- paste0(checkbox_id, "-plot-label")
+                            tags$div(
+                                class = "gene-match-detail-row gene-match-plot-label-row",
+                                tags$label(`for` = select_id, class = "gene-match-detail-label", "Plot label"),
+                                tags$select(
+                                    id = select_id, class = "partial-gene-plot-label gene-match-detail-value",
+                                    lapply(label_choices, function(term) tags$option(value = term, term))
+                                )
+                            )
+                        }
+                    )
                 )
             } else {
                 tags$button(
@@ -4492,7 +4410,8 @@
                         tags$input(
                             type = "checkbox",
                             class = "alias-index-match-check",
-                            value = payload$gene
+                            value = payload$gene,
+                            `data-display-query` = if (isTRUE(is_exact_alias)) query_txt else gene_name
                         ),
                         match_copy
                     )
@@ -4647,7 +4566,7 @@
             invisible(NULL)
         }
         if (!is.null(session) && is.function(session$onFlushed)) {
-            session$onFlushed(work_view_guard(show_alias_modal), once = TRUE)
+            session$onFlushed(show_alias_modal, once = TRUE)
         } else {
             show_alias_modal()
         }
@@ -4729,7 +4648,7 @@
             invisible(NULL)
         }
         if (!is.null(session) && is.function(session$onFlushed)) {
-            session$onFlushed(work_view_guard(show_suggestions), once = TRUE)
+            session$onFlushed(show_suggestions, once = TRUE)
         } else {
             show_suggestions()
         }
@@ -4778,6 +4697,7 @@
             max_total = max_total,
             min_query_chars = 2L,
             min_shared_organisms = min_shared,
+            preserve_locus_terms = identical(mode, "homologous"),
             include_alias_sql = TRUE,
             base_dir = "."
         )
@@ -5905,8 +5825,6 @@
 
     invalidate_search_preparation <- function(mode, ready = TRUE) {
         state <- preparation_state_for_mode(mode)
-        pending <- isolate(state$pending())
-        if (is.list(pending)) stateHelpersDomain$cancel_search_request(mode, pending$request_id)
         current <- suppressWarnings(as.integer(isolate(state$token()) %||% 0L))
         if (!is.finite(current) || is.na(current)) current <- 0L
         next_token <- current + 1L
@@ -6095,8 +6013,7 @@
         invisible(TRUE)
     }
 
-    check_search_preparation_gate <- function(mode, gene = "", origin = "local", request_id) {
-        if (!search_request_is_current(mode, request_id)) return(FALSE)
+    check_search_preparation_gate <- function(mode, gene = "", origin = "local") {
         if (!isTRUE(fast_organism_sync_enabled())) {
             return(TRUE)
         }
@@ -6107,7 +6024,6 @@
         payload <- list(
             gene = trimws(as.character(gene %||% "")),
             origin = as.character(origin %||% "local"),
-            request_id = request_id,
             token = suppressWarnings(as.integer(isolate(state$token()) %||% 0L))
         )
         state$pending(payload)
@@ -6655,20 +6571,22 @@
 
     merge_feature_ranges <- function(ranges_df) {
         out <- unique_feature_ranges(ranges_df)
-        if (nrow(out) <= 1) {
+        n <- nrow(out)
+        if (n <= 1L) {
             return(out)
         }
-        merged <- data.frame(start = out$start[1], end = out$end[1], stringsAsFactors = FALSE)
-        if (nrow(out) > 1) {
-            for (i in 2:nrow(out)) {
-                if (out$start[i] <= merged$end[nrow(merged)] + 1) {
-                    merged$end[nrow(merged)] <- max(merged$end[nrow(merged)], out$end[i])
-                } else {
-                    merged <- rbind(merged, data.frame(start = out$start[i], end = out$end[i], stringsAsFactors = FALSE))
-                }
-            }
-        }
-        merged
+        s <- out$start
+        e <- out$end
+        prev_max_end <- cummax(e[-n])
+        is_new <- c(TRUE, s[-1L] > (prev_max_end + 1))
+        grp_starts <- which(is_new)
+        grp_ends <- c(grp_starts[-1L] - 1L, n)
+        max_e <- cummax(e)
+        data.frame(
+            start = s[grp_starts],
+            end = max_e[grp_ends],
+            stringsAsFactors = FALSE
+        )
     }
 
     feature_ranges_union_length <- function(ranges_df) {
@@ -7715,6 +7633,40 @@
         environment(null_helper) <- baseenv()
         list2env(list(`%||%` = null_helper), parent = baseenv())
     })
+
+    build_plot_card_header <- function(header_row, bg_col = "#E7E7E8", fg_col = "black", padding_css = "10px 15px") {
+        div(
+            class = "card-header plot-card-header-shell",
+            style = sprintf("background-color:%s; color:%s; padding:%s;", bg_col, fg_col, padding_css),
+            tags$button(
+                type = "button",
+                class = "plot-card-header-nav plot-card-header-nav-prev",
+                title = "Scroll header left",
+                `aria-label` = "Scroll header left",
+                `aria-hidden` = "true",
+                tabindex = "-1",
+                disabled = NA,
+                span(class = "plot-card-header-nav-icon", `aria-hidden` = "true", HTML("&#x2039;"))
+            ),
+            div(
+                class = "plot-card-header-scroll",
+                role = "region",
+                `aria-label` = "Gene card header",
+                tabindex = "-1",
+                header_row
+            ),
+            tags$button(
+                type = "button",
+                class = "plot-card-header-nav plot-card-header-nav-next",
+                title = "Scroll header right",
+                `aria-label` = "Scroll header right",
+                `aria-hidden` = "true",
+                tabindex = "-1",
+                disabled = NA,
+                span(class = "plot-card-header-nav-icon", `aria-hidden` = "true", HTML("&#x203A;"))
+            )
+        )
+    }
 
     build_plot_card_footer <- function(output_id) {
         div(
@@ -8784,6 +8736,14 @@
         if (identical(mode, "load")) {
             return(ids_chr)
         }
+        if (identical(mode, "taxonomic")) {
+            return(order_plot_ids_taxonomically(
+                ids = ids_chr,
+                organism_map = organism_map,
+                reference_id = NULL,
+                titles_map = titles_map
+            ))
+        }
 
         metrics <- build_plot_sort_metrics(
             ids = ids_chr,
@@ -9553,17 +9513,17 @@
                                     } else {
                                         promises::future_promise({
                                             build_go_gaf_index(gaf_for_build, target, force = FALSE)
-                                        }, seed = TRUE) %...>% (work_view_guard(function(value) NULL, cleanup = function() {
+                                        }, seed = TRUE) %...>% (session_guard(function(value) {
                                             if (exists(build_key, envir = pendingGoIndexBuilds, inherits = FALSE)) {
                                                 rm(list = build_key, envir = pendingGoIndexBuilds)
                                             }
-                                        })) %...!% (work_view_guard(function(err) {
+                                            NULL
+                                        })) %...!% (session_guard(function(err) {
+                                            if (exists(build_key, envir = pendingGoIndexBuilds, inherits = FALSE)) {
+                                                rm(list = build_key, envir = pendingGoIndexBuilds)
+                                            }
                                             app_debug_log("[GO index] background build failed: ", conditionMessage(err))
                                             NULL
-                                        }, cleanup = function() {
-                                            if (exists(build_key, envir = pendingGoIndexBuilds, inherits = FALSE)) {
-                                                rm(list = build_key, envir = pendingGoIndexBuilds)
-                                            }
                                         }))
                                     }
                                 }, delay = 0.2)
@@ -9622,11 +9582,11 @@
                     worker_started <- app_perf_now()
                     promises::future_promise({
                         go_lookup_worker(go_entry, candidates, base_dir = ".")
-                    }, seed = TRUE) %...>% (work_view_guard(function(worker_result) {
+                    }, seed = TRUE) %...>% (session_guard(function(worker_result) {
                         app_perf_mark_ms(perf_run, "worker_total_ms", app_perf_elapsed_ms(worker_started), "GO_LOCAL")
                         finish_local_lookup(worker_result)
                         NULL
-                    })) %...!% (work_view_guard(function(err) {
+                    })) %...!% (session_guard(function(err) {
                         send_response(
                             tone = "error",
                             summary = "An unexpected error occurred while searching local GO annotations.",
@@ -9821,10 +9781,10 @@
                         )
                     )
                 })
-            }) %...>% (work_view_guard(function(response_payload) {
+            }) %...>% (session_guard(function(response_payload) {
                 send_go_popup_payload(response_payload)
                 NULL
-            })) %...!% (work_view_guard(function(e) {
+            })) %...!% (session_guard(function(e) {
                 send_go_popup_payload(build_response(
                     tone = "error",
                     summary = "An unexpected error occurred during the online GO lookup.",
@@ -9901,13 +9861,13 @@
                 page = page,
                 page_size = page_size,
                 sort_by = sort_by
-            ), packages = "httr2") %...>% (work_view_guard(function(result) {
+            ), packages = "httr2") %...>% (session_guard(function(result) {
                 result$request_id <- request_id
                 result$gene <- gene_str
                 result$organism <- organism_str
                 session$sendCustomMessage("papers_popup_data", result)
                 NULL
-            })) %...!% (work_view_guard(function(e) {
+            })) %...!% (session_guard(function(e) {
                 session$sendCustomMessage("papers_popup_data", list(
                     request_id = request_id,
                     hits = 0L,
@@ -10122,14 +10082,14 @@
 
             promises::future_promise({
                 fetch_organism_images_inaturalist(organism_str, aliases = org_aliases, max_photos = 9L)
-            }) %...>% (work_view_guard(function(result) {
+            }) %...>% (session_guard(function(result) {
                 # Cache the result
                 cur <- isolate(organism_images_cache())
                 cur[[organism_str]] <- result
                 organism_images_cache(cur)
                 session$sendCustomMessage("organism_images_data", result)
                 NULL
-            })) %...!% (work_view_guard(function(e) {
+            })) %...!% (session_guard(function(e) {
                 session$sendCustomMessage("organism_images_data", list(
                     organism = organism_str,
                     photos = list(),
@@ -10188,8 +10148,8 @@
 
         s <- max(0, min(1, (gene_start - 1) / chr_len))
         e <- max(s, min(1, gene_end / chr_len))
-        min_schematic_width <- 88
-        max_schematic_width <- 138
+        min_schematic_width <- 74
+        max_schematic_width <- 112
         chr_ratio <- max(0, min(1, chr_len / chr_max_len))
         schematic_width <- as.integer(round(min_schematic_width + (max_schematic_width - min_schematic_width) * chr_ratio))
         schematic_width <- max(min_schematic_width, min(max_schematic_width, schematic_width))
@@ -10210,8 +10170,9 @@
         )
 
         div(
+            class = "plot-card-chr-map",
             title = gene_name_clean,
-            style = "flex:0 0 auto; margin-left: 4px;",
+            style = "flex:0 1 auto; margin-left: 4px;",
             div(
                 style = sprintf("position:relative; width:%dpx; height:16px;", schematic_width),
                 tags$svg(
@@ -10295,6 +10256,7 @@
         homoPlotTimingTracker_rv = homoPlotTimingTracker,
         orthoRenderedPlotIds_rv = orthoRenderedPlotIds,
         orthoInsertedCardIds_rv = orthoInsertedCardIds,
+        orthoHydratedIsoformIds_rv = orthoHydratedIsoformIds,
         orthoFooterOutputsBound_rv = orthoFooterOutputsBound,
         orthoDownloadOutputsBound_rv = orthoDownloadOutputsBound,
         orthoPlotTimingTracker_rv = orthoPlotTimingTracker,
@@ -10554,7 +10516,6 @@
     }
 
     handle_ortho_source_change <- function(source_key, reason = "source change") {
-        if (!isTRUE(session_alive())) return(invisible(FALSE))
         source_key <- trimws(as.character(source_key %||% ""))
         if (!nzchar(source_key)) return(invisible(FALSE))
         old_key <- isolate(lastObservedOrthoSourceKey())
@@ -10567,9 +10528,8 @@
         old_snapshot <- capture_ortho_source_snapshot()
         orthoSourceHistory$put(old_key, old_snapshot)
         had_plots <- !is.null(old_snapshot)
-        cancel_orthologous_background_rescue("source_change",
-            capture_orthologous_cancellation_owner(source_key = old_key))
         if (isTRUE(had_plots)) {
+            cancel_orthologous_background_rescue("source_change")
             clear_orthologous_visualizations()
         } else {
             organismInfoOrthologous(list())
@@ -10650,11 +10610,7 @@
         recalc_plot_ranges_homologous_fn = recalc_plot_ranges_homologous,
         recalc_plot_ranges_orthologous_fn = recalc_plot_ranges_orthologous,
         summary_toggle_label_fn = summary_toggle_label,
-        begin_session_source_restore_fn = begin_session_source_restore,
-        orthologous_source_key_fn = orthologous_search_source_key,
-        before_restore_fn = function() invalidate_work_session_ownership(),
-        after_restore_fn = function(app) restore_work_session_search_locks(app),
-        restore_guard_fn = work_view_guard
+        begin_session_source_restore_fn = begin_session_source_restore
     )
     snapshot_plot_records <- sessionSnapshotDomain$snapshot_plot_records
     build_work_session_snapshot <- sessionSnapshotDomain$build_work_session_snapshot
@@ -10911,198 +10867,12 @@
         )
     }
 
-	    alignedRepresentativePlotIdsOrthologous <- reactive({
-	        ids <- as.character(sortedPlotIdsOrthologous() %||% integer(0))
-        if (length(ids) == 0L) {
-            return(character(0))
-        }
-        current_mode <- tolower(trimws(as.character(input$ortho_visual_mode %||% "compact")))
-        if (!identical(current_mode, "aligned")) {
-            # Representative selection is only consumed by Alignment.  Keep the
-            # hidden shell cheap; switching modes invalidates this reactive and
-            # runs the exact same selection algorithm on demand.
-            return(ids)
-        }
-
-        titles_map <- tryCatch(titlesOrthologous(), error = function(e) list())
-        org_map <- tryCatch(organismInfoOrthologous(), error = function(e) list())
-        ann_map <- tryCatch(annotationPathsOrthologous(), error = function(e) list())
-        files_map <- tryCatch(fileDataOrthologous(), error = function(e) list())
-        gene_meta_map <- tryCatch(plotGeneMetaOrthologous(), error = function(e) list())
-
-        first_non_empty_local <- function(...) {
-            vals <- unlist(list(...), use.names = FALSE)
-            for (v in vals) {
-                txt <- trimws(as.character(v %||% ""))
-                if (!is.na(txt) && nzchar(txt)) {
-                    return(txt)
-                }
-            }
-            ""
-        }
-        norm_key_local <- function(x) {
-            tolower(trimws(as.character(x %||% "")))
-        }
-        tx_types_local <- c(
-            "mrna", "transcript", "ncrna", "rrna", "trna", "lncrna", "lnc_rna",
-            "pseudogenic_transcript", "primary_transcript", "pre_mirna", "mirna",
-            "snrna", "snorna", "guide_rna", "rnase_p_rna"
-        )
-
-        candidate_rows <- lapply(seq_along(ids), function(idx) {
-            plot_id <- ids[[idx]]
-            fd <- tryCatch(files_map[[plot_id]], error = function(e) NULL)
-            if (is.null(fd) || !is.data.frame(fd) || nrow(fd) == 0L) {
-                return(NULL)
-            }
-
-            ttl <- as.character(tryCatch(titles_map[[plot_id]], error = function(e) "") %||% "")
-            meta <- tryCatch(gene_meta_map[[plot_id]], error = function(e) NULL)
-            gene_key <- canonical_gene_group_key(
-                query_gene = as.character(meta$query_gene %||% ""),
-                matched_gene_name = as.character(meta$display_gene_name %||% meta$matched_gene_name %||% ""),
-                matched_gene_id = as.character(meta$matched_gene_id %||% ""),
-                title_gene = as.character(extract_title_field(ttl, "Gene") %||% "")
-            )
-
-            ann_key <- norm_key_local(tryCatch(ann_map[[plot_id]], error = function(e) ""))
-            org_key <- if (nzchar(ann_key)) {
-                paste0("ann:", ann_key)
-            } else {
-                paste0("org:", norm_key_local(tryCatch(org_map[[plot_id]]$name, error = function(e) "")))
-            }
-
-            types <- tolower(trimws(as.character(fd$V3 %||% rep("", nrow(fd)))))
-            starts <- suppressWarnings(as.numeric(fd$V4))
-            ends <- suppressWarnings(as.numeric(fd$V5))
-            attrs <- as.character(fd$V9 %||% rep("", nrow(fd)))
-
-            exon_n <- sum(types == "exon", na.rm = TRUE)
-            if (!is.finite(exon_n) || exon_n <= 0L) {
-                exon_n <- sum(types == "cds", na.rm = TRUE)
-            }
-
-            cds_ranges <- as_feature_ranges(fd[types == "cds", , drop = FALSE])
-            cds_len <- feature_ranges_union_length(unique_feature_ranges(cds_ranges))
-            if (!is.finite(cds_len)) cds_len <- NA_real_
-
-            tx_rows <- which(types %in% tx_types_local)
-            tx_len <- NA_real_
-            tx_label <- trimws(as.character(extract_title_field(ttl, "Transcript") %||% ""))
-            if (length(tx_rows) > 0L) {
-                tx_idx <- tx_rows[1L]
-                tx_len <- suppressWarnings(as.numeric(ends[tx_idx] - starts[tx_idx] + 1))
-                parsed <- tryCatch(parse_gff_attributes(attrs[tx_idx]), error = function(e) list())
-                tx_label <- first_non_empty_local(
-                    tryCatch(pick_attr(parsed, c("transcript_id", "id", "name", "transcript")), error = function(e) ""),
-                    tx_label
-                )
-            }
-            if (!is.finite(tx_len) || tx_len <= 0L) {
-                tx_span <- tryCatch(compute_transcript_span(fd), error = function(e) c(start = NA_real_, end = NA_real_))
-                tx_len <- suppressWarnings(as.numeric(transcript_span_length(tx_span)))
-            }
-            if (!is.finite(tx_len)) tx_len <- NA_real_
-            if (!nzchar(tx_label)) tx_label <- paste0("Tx_", plot_id)
-
-            # NCBI canonical priority (1=best ... 6=fallback to heuristics)
-            ncbi_priority <- 6L
-            if (length(tx_rows) > 0L) {
-                source_val <- tolower(trimws(as.character(fd$V2[tx_rows[1L]] %||% "")))
-                tag_raw    <- parsed[["tag"]] %||% character(0)
-                tag_vals   <- tryCatch(
-                    tolower(trimws(unlist(strsplit(paste(tag_raw, collapse = ","), ",")))),
-                    error = function(e) character(0)
-                )
-                is_nm_nr <- grepl("^(NM_|NR_)", tx_label, ignore.case = TRUE)
-                if (any(tag_vals == "mane select")) {
-                    ncbi_priority <- 1L
-                } else if (any(tag_vals == "refseq select")) {
-                    ncbi_priority <- 2L
-                } else if (source_val == "bestrefseq" && is_nm_nr) {
-                    ncbi_priority <- 3L
-                } else if (source_val == "bestrefseq") {
-                    ncbi_priority <- 4L
-                } else if (is_nm_nr) {
-                    ncbi_priority <- 5L
-                }
-            }
-
-            data.frame(
-                plot_id       = plot_id,
-                group_key     = paste(org_key, gene_key, sep = "||"),
-                load_idx      = as.integer(idx),
-                is_canonical  = isTRUE(meta$is_canonical),
-                is_canonical_copy = isTRUE(meta$is_canonical_copy),
-                cds_len       = as.numeric(cds_len),
-                tx_len        = as.numeric(tx_len),
-                exon_n        = as.integer(exon_n),
-                tx_label      = as.character(tx_label),
-                ncbi_priority = ncbi_priority,
-                stringsAsFactors = FALSE
-            )
-        })
-
-        candidate_df <- do.call(rbind,  Filter(Negate(is.null), candidate_rows))
-        if (is.null(candidate_df) || nrow(candidate_df) == 0L) {
-            return(ids)
-        }
-
-        choose_one_id <- function(df_group) {
-            if (is.null(df_group) || nrow(df_group) == 0L) return(NA_character_)
-            canonical_group <- df_group[df_group$is_canonical & !df_group$is_canonical_copy, , drop = FALSE]
-            if (nrow(canonical_group) > 0L) {
-                df_group <- canonical_group
-            }
-            has_cds <- any(is.finite(df_group$cds_len) & df_group$cds_len > 0, na.rm = TRUE)
-            ord <- if (has_cds) {
-                order(
-                    !df_group$is_canonical,
-                    df_group$is_canonical_copy,
-                    df_group$ncbi_priority,
-                    -ifelse(is.finite(df_group$cds_len), df_group$cds_len, -Inf),
-                    -ifelse(is.finite(df_group$tx_len),  df_group$tx_len,  -Inf),
-                    -ifelse(is.finite(df_group$exon_n),  df_group$exon_n,  -Inf),
-                    tolower(df_group$tx_label),
-                    df_group$load_idx
-                )
-            } else {
-                order(
-                    !df_group$is_canonical,
-                    df_group$is_canonical_copy,
-                    df_group$ncbi_priority,
-                    -ifelse(is.finite(df_group$tx_len),  df_group$tx_len,  -Inf),
-                    -ifelse(is.finite(df_group$exon_n),  df_group$exon_n,  -Inf),
-                    tolower(df_group$tx_label),
-                    df_group$load_idx
-                )
-            }
-            as.character(df_group$plot_id[ord[1L]] %||% NA_character_)
-        }
-
-	        selected_ids <- unlist(lapply(split(candidate_df, candidate_df$group_key), choose_one_id), use.names = FALSE)
-	        selected_ids <- unique(as.character(selected_ids %||% character(0)))
-	        selected_ids <- selected_ids[nzchar(selected_ids)]
-	        selected_ids <- ids[ids %in% selected_ids]
-	        if (length(ids) > 1L && length(selected_ids) <= 1L) {
-	            ids
-	        } else {
-	            selected_ids
-	        }
-	    })
-
-	    pipRepresentativePlotIdsOrthologous <- reactive({
-		        ids <- as.character(sortedPlotIdsOrthologous() %||% integer(0))
-	        if (length(ids) == 0L) {
-	            return(character(0))
-	        }
-
-	        titles_map <- tryCatch(titlesOrthologous(), error = function(e) list())
-	        org_map <- tryCatch(organismInfoOrthologous(), error = function(e) list())
-	        ann_map <- tryCatch(annotationPathsOrthologous(), error = function(e) list())
-	        files_map <- tryCatch(fileDataOrthologous(), error = function(e) list())
-	        gene_meta_map <- tryCatch(plotGeneMetaOrthologous(), error = function(e) list())
-
+	    select_ortho_representative_plot_ids <- function(ids,
+	                                                     titles_map,
+	                                                     org_map,
+	                                                     ann_map,
+	                                                     files_map,
+	                                                     gene_meta_map) {
 	        first_non_empty_local <- function(...) {
 	            vals <- unlist(list(...), use.names = FALSE)
 	            for (v in vals) {
@@ -11122,13 +10892,18 @@
 	            "snrna", "snorna", "guide_rna", "rnase_p_rna"
 	        )
 
-	        candidate_rows <- lapply(seq_along(ids), function(idx) {
+	        n_ids <- length(ids)
+	        valid_mask <- logical(n_ids)
+	        group_keys <- character(n_ids)
+	        is_canon_vec <- logical(n_ids)
+	        is_copy_vec <- logical(n_ids)
+
+	        for (idx in seq_len(n_ids)) {
 	            plot_id <- ids[[idx]]
 	            fd <- tryCatch(files_map[[plot_id]], error = function(e) NULL)
 	            if (is.null(fd) || !is.data.frame(fd) || nrow(fd) == 0L) {
-	                return(NULL)
+	                next
 	            }
-
 	            ttl <- as.character(tryCatch(titles_map[[plot_id]], error = function(e) "") %||% "")
 	            meta <- tryCatch(gene_meta_map[[plot_id]], error = function(e) NULL)
 	            gene_key <- canonical_gene_group_key(
@@ -11137,97 +10912,114 @@
 	                matched_gene_id = as.character(meta$matched_gene_id %||% ""),
 	                title_gene = as.character(extract_title_field(ttl, "Gene") %||% "")
 	            )
-
 	            ann_key <- norm_key_local(tryCatch(ann_map[[plot_id]], error = function(e) ""))
 	            org_key <- if (nzchar(ann_key)) {
 	                paste0("ann:", ann_key)
 	            } else {
 	                paste0("org:", norm_key_local(tryCatch(org_map[[plot_id]]$name, error = function(e) "")))
 	            }
-
-	            types <- tolower(trimws(as.character(fd$V3 %||% rep("", nrow(fd)))))
-	            starts <- suppressWarnings(as.numeric(fd$V4))
-	            ends <- suppressWarnings(as.numeric(fd$V5))
-	            attrs <- as.character(fd$V9 %||% rep("", nrow(fd)))
-
-	            exon_n <- sum(types == "exon", na.rm = TRUE)
-	            if (!is.finite(exon_n) || exon_n <= 0L) {
-	                exon_n <- sum(types == "cds", na.rm = TRUE)
-	            }
-
-	            cds_ranges <- as_feature_ranges(fd[types == "cds", , drop = FALSE])
-	            cds_len <- feature_ranges_union_length(unique_feature_ranges(cds_ranges))
-	            if (!is.finite(cds_len)) cds_len <- NA_real_
-
-	            tx_rows <- which(types %in% tx_types_local)
-	            tx_len <- NA_real_
-	            tx_label <- trimws(as.character(extract_title_field(ttl, "Transcript") %||% ""))
-	            if (length(tx_rows) > 0L) {
-	                tx_idx <- tx_rows[1L]
-	                tx_len <- suppressWarnings(as.numeric(ends[tx_idx] - starts[tx_idx] + 1))
-	                parsed <- tryCatch(parse_gff_attributes(attrs[tx_idx]), error = function(e) list())
-	                tx_label <- first_non_empty_local(
-	                    tryCatch(pick_attr(parsed, c("transcript_id", "id", "name", "transcript")), error = function(e) ""),
-	                    tx_label
-	                )
-	            }
-	            if (!is.finite(tx_len) || tx_len <= 0L) {
-	                tx_span <- tryCatch(compute_transcript_span(fd), error = function(e) c(start = NA_real_, end = NA_real_))
-	                tx_len <- suppressWarnings(as.numeric(transcript_span_length(tx_span)))
-	            }
-	            if (!is.finite(tx_len)) tx_len <- NA_real_
-	            if (!nzchar(tx_label)) tx_label <- paste0("Tx_", plot_id)
-
-	            # NCBI canonical priority (1=best ... 6=fallback to heuristics)
-	            ncbi_priority <- 6L
-	            if (length(tx_rows) > 0L) {
-	                source_val <- tolower(trimws(as.character(fd$V2[tx_rows[1L]] %||% "")))
-	                tag_raw    <- parsed[["tag"]] %||% character(0)
-	                tag_vals   <- tryCatch(
-	                    tolower(trimws(unlist(strsplit(paste(tag_raw, collapse = ","), ",")))),
-	                    error = function(e) character(0)
-	                )
-	                is_nm_nr <- grepl("^(NM_|NR_)", tx_label, ignore.case = TRUE)
-	                if (any(tag_vals == "mane select")) {
-	                    ncbi_priority <- 1L
-	                } else if (any(tag_vals == "refseq select")) {
-	                    ncbi_priority <- 2L
-	                } else if (source_val == "bestrefseq" && is_nm_nr) {
-	                    ncbi_priority <- 3L
-	                } else if (source_val == "bestrefseq") {
-	                    ncbi_priority <- 4L
-	                } else if (is_nm_nr) {
-	                    ncbi_priority <- 5L
-	                }
-	            }
-
-	            data.frame(
-	                plot_id       = plot_id,
-	                group_key     = paste(org_key, gene_key, sep = "||"),
-	                load_idx      = as.integer(idx),
-	                is_canonical  = isTRUE(meta$is_canonical),
-	                is_canonical_copy = isTRUE(meta$is_canonical_copy),
-	                cds_len       = as.numeric(cds_len),
-	                tx_len        = as.numeric(tx_len),
-	                exon_n        = as.integer(exon_n),
-	                tx_label      = as.character(tx_label),
-	                ncbi_priority = ncbi_priority,
-	                stringsAsFactors = FALSE
-	            )
-	        })
-
-	        candidate_df <- do.call(rbind,  Filter(Negate(is.null), candidate_rows))
-	        if (is.null(candidate_df) || nrow(candidate_df) == 0L) {
-	            return(ids)
+	            valid_mask[[idx]] <- TRUE
+	            group_keys[[idx]] <- paste(org_key, gene_key, sep = "||")
+	            is_canon_vec[[idx]] <- isTRUE(meta$is_canonical)
+	            is_copy_vec[[idx]] <- isTRUE(meta$is_canonical_copy)
 	        }
 
-	        choose_one_id <- function(df_group) {
-	            if (is.null(df_group) || nrow(df_group) == 0L) return(NA_character_)
-	            canonical_mask <- df_group$is_canonical & !df_group$is_canonical_copy
-	            canonical_group <- df_group[canonical_mask, , drop = FALSE]
-	            if (nrow(canonical_group) > 0L) {
-	                df_group <- canonical_group
+	        valid_idx <- which(valid_mask)
+	        if (length(valid_idx) == 0L) {
+	            return(NULL)
+	        }
+
+	        score_candidate_indices <- function(cand_indices) {
+	            rows <- lapply(cand_indices, function(idx) {
+	                plot_id <- ids[[idx]]
+	                fd <- tryCatch(files_map[[plot_id]], error = function(e) NULL)
+	                ttl <- as.character(tryCatch(titles_map[[plot_id]], error = function(e) "") %||% "")
+
+	                types <- tolower(trimws(as.character(fd$V3 %||% rep("", nrow(fd)))))
+	                starts <- suppressWarnings(as.numeric(fd$V4))
+	                ends <- suppressWarnings(as.numeric(fd$V5))
+	                attrs <- as.character(fd$V9 %||% rep("", nrow(fd)))
+
+	                exon_n <- sum(types == "exon", na.rm = TRUE)
+	                if (!is.finite(exon_n) || exon_n <= 0L) {
+	                    exon_n <- sum(types == "cds", na.rm = TRUE)
+	                }
+
+	                cds_ranges <- as_feature_ranges(fd[types == "cds", , drop = FALSE])
+	                cds_len <- feature_ranges_union_length(unique_feature_ranges(cds_ranges))
+	                if (!is.finite(cds_len)) cds_len <- NA_real_
+
+	                tx_rows <- which(types %in% tx_types_local)
+	                tx_len <- NA_real_
+	                tx_label <- trimws(as.character(extract_title_field(ttl, "Transcript") %||% ""))
+	                parsed <- list()
+	                if (length(tx_rows) > 0L) {
+	                    tx_idx <- tx_rows[1L]
+	                    tx_len <- suppressWarnings(as.numeric(ends[tx_idx] - starts[tx_idx] + 1))
+	                    parsed <- tryCatch(parse_gff_attributes(attrs[tx_idx]), error = function(e) list())
+	                    tx_label <- first_non_empty_local(
+	                        tryCatch(pick_attr(parsed, c("transcript_id", "id", "name", "transcript")), error = function(e) ""),
+	                        tx_label
+	                    )
+	                }
+	                if (!is.finite(tx_len) || tx_len <= 0L) {
+	                    tx_span <- tryCatch(compute_transcript_span(fd), error = function(e) c(start = NA_real_, end = NA_real_))
+	                    tx_len <- suppressWarnings(as.numeric(transcript_span_length(tx_span)))
+	                }
+	                if (!is.finite(tx_len)) tx_len <- NA_real_
+	                if (!nzchar(tx_label)) tx_label <- paste0("Tx_", plot_id)
+
+	                # NCBI canonical priority (1=best ... 6=fallback to heuristics)
+	                ncbi_priority <- 6L
+	                if (length(tx_rows) > 0L) {
+	                    source_val <- tolower(trimws(as.character(fd$V2[tx_rows[1L]] %||% "")))
+	                    tag_raw    <- parsed[["tag"]] %||% character(0)
+	                    tag_vals   <- tryCatch(
+	                        tolower(trimws(unlist(strsplit(paste(tag_raw, collapse = ","), ",")))),
+	                        error = function(e) character(0)
+	                    )
+	                    is_nm_nr <- grepl("^(NM_|NR_)", tx_label, ignore.case = TRUE)
+	                    if (any(tag_vals == "mane select")) {
+	                        ncbi_priority <- 1L
+	                    } else if (any(tag_vals == "refseq select")) {
+	                        ncbi_priority <- 2L
+	                    } else if (source_val == "bestrefseq" && is_nm_nr) {
+	                        ncbi_priority <- 3L
+	                    } else if (source_val == "bestrefseq") {
+	                        ncbi_priority <- 4L
+	                    } else if (is_nm_nr) {
+	                        ncbi_priority <- 5L
+	                    }
+	                }
+
+	                data.frame(
+	                    plot_id           = plot_id,
+	                    load_idx          = as.integer(idx),
+	                    is_canonical      = is_canon_vec[[idx]],
+	                    is_canonical_copy = is_copy_vec[[idx]],
+	                    cds_len           = as.numeric(cds_len),
+	                    tx_len            = as.numeric(tx_len),
+	                    exon_n            = as.integer(exon_n),
+	                    tx_label          = as.character(tx_label),
+	                    ncbi_priority     = ncbi_priority,
+	                    stringsAsFactors  = FALSE
+	                )
+	            })
+	            do.call(rbind, rows)
+	        }
+
+	        choose_one_from_group <- function(group_indices) {
+	            if (length(group_indices) == 0L) return(NA_character_)
+	            canon_indices <- group_indices[is_canon_vec[group_indices] & !is_copy_vec[group_indices]]
+	            if (length(canon_indices) == 1L) {
+	                return(as.character(ids[[canon_indices[[1L]]]]))
 	            }
+	            pool_indices <- if (length(canon_indices) > 0L) canon_indices else group_indices
+	            if (length(pool_indices) == 1L) {
+	                return(as.character(ids[[pool_indices[[1L]]]]))
+	            }
+	            df_group <- score_candidate_indices(pool_indices)
+	            if (is.null(df_group) || nrow(df_group) == 0L) return(NA_character_)
 	            has_cds <- any(is.finite(df_group$cds_len) & df_group$cds_len > 0, na.rm = TRUE)
 	            ord <- if (has_cds) {
 	                order(
@@ -11254,10 +11046,73 @@
 	            as.character(df_group$plot_id[ord[1L]] %||% NA_character_)
 	        }
 
-	        selected_ids <- unlist(lapply(split(candidate_df, candidate_df$group_key), choose_one_id), use.names = FALSE)
+	        grouped <- split(valid_idx, group_keys[valid_idx])
+	        selected_ids <- unlist(lapply(grouped, choose_one_from_group), use.names = FALSE)
 	        selected_ids <- unique(as.character(selected_ids %||% character(0)))
 	        selected_ids <- selected_ids[nzchar(selected_ids)]
-	        selected_ids <- ids[ids %in% selected_ids]
+	        ids[ids %in% selected_ids]
+	    }
+
+	    alignedRepresentativePlotIdsOrthologous <- reactive({
+	        ids <- as.character(sortedPlotIdsOrthologous() %||% integer(0))
+        if (length(ids) == 0L) {
+            return(character(0))
+        }
+        current_mode <- tolower(trimws(as.character(input$ortho_visual_mode %||% "compact")))
+        if (!identical(current_mode, "aligned")) {
+            # Representative selection is only consumed by Alignment.  Keep the
+            # hidden shell cheap; switching modes invalidates this reactive and
+            # runs the exact same selection algorithm on demand.
+            return(ids)
+        }
+
+        titles_map <- tryCatch(titlesOrthologous(), error = function(e) list())
+        org_map <- tryCatch(organismInfoOrthologous(), error = function(e) list())
+        ann_map <- tryCatch(annotationPathsOrthologous(), error = function(e) list())
+        files_map <- tryCatch(fileDataOrthologous(), error = function(e) list())
+        gene_meta_map <- tryCatch(plotGeneMetaOrthologous(), error = function(e) list())
+
+        selected_ids <- select_ortho_representative_plot_ids(
+            ids = ids,
+            titles_map = titles_map,
+            org_map = org_map,
+            ann_map = ann_map,
+            files_map = files_map,
+            gene_meta_map = gene_meta_map
+        )
+        if (is.null(selected_ids)) {
+            return(ids)
+        }
+        if (length(ids) > 1L && length(selected_ids) <= 1L) {
+            ids
+        } else {
+            selected_ids
+        }
+	    })
+
+	    pipRepresentativePlotIdsOrthologous <- reactive({
+		        ids <- as.character(sortedPlotIdsOrthologous() %||% integer(0))
+	        if (length(ids) == 0L) {
+	            return(character(0))
+	        }
+
+	        titles_map <- tryCatch(titlesOrthologous(), error = function(e) list())
+	        org_map <- tryCatch(organismInfoOrthologous(), error = function(e) list())
+	        ann_map <- tryCatch(annotationPathsOrthologous(), error = function(e) list())
+	        files_map <- tryCatch(fileDataOrthologous(), error = function(e) list())
+	        gene_meta_map <- tryCatch(plotGeneMetaOrthologous(), error = function(e) list())
+
+	        selected_ids <- select_ortho_representative_plot_ids(
+	            ids = ids,
+	            titles_map = titles_map,
+	            org_map = org_map,
+	            ann_map = ann_map,
+	            files_map = files_map,
+	            gene_meta_map = gene_meta_map
+	        )
+	        if (is.null(selected_ids)) {
+	            return(ids)
+	        }
 	        if (length(selected_ids) == 0L) {
 	            ids[[1]]
 	        } else {
@@ -11552,7 +11407,7 @@
 	        }
 
 	        order_mode <- tolower(trimws(as.character(input$ortho_aligned_track_order %||% "similarity_chain")))
-	        if (!order_mode %in% c("similarity_chain", "load", "organism", "reverse", "manual")) {
+	        if (!order_mode %in% c("similarity_chain", "taxonomic", "load", "organism", "reverse", "manual")) {
 	            order_mode <- "similarity_chain"
 	        }
 	        if (identical(order_mode, "manual")) {
@@ -11571,6 +11426,14 @@
 
 	        titles_map <- tryCatch(titlesOrthologous(), error = function(e) list())
 	        org_map <- tryCatch(organismInfoOrthologous(), error = function(e) list())
+	        if (identical(order_mode, "taxonomic")) {
+	            return(order_plot_ids_taxonomically(
+	                ids = ids,
+	                organism_map = org_map,
+	                reference_id = if (nzchar(anchor_id)) anchor_id else NULL,
+	                titles_map = titles_map
+	            ))
+	        }
 	        tax_meta <- lapply(ids, function(id_chr) build_taxonomy_proxy_local(tryCatch(org_map[[id_chr]], error = function(e) NULL)))
 	        names(tax_meta) <- ids
 	        if (identical(order_mode, "organism")) {
@@ -11741,7 +11604,7 @@
 	            return(ids)
 	        }
 	        order_mode <- tolower(trimws(as.character(input$ortho_aligned_track_order %||% "similarity_chain")))
-	        if (!order_mode %in% c("similarity_chain", "load", "organism", "reverse", "manual")) {
+	        if (!order_mode %in% c("similarity_chain", "taxonomic", "load", "organism", "reverse", "manual")) {
 	            order_mode <- "similarity_chain"
 	        }
 	        auto_ids <- as.character(autoAlignedOrderedPlotIdsOrthologous() %||% ids)
@@ -11777,8 +11640,21 @@
 	            ref_id <- ids[[1]]
 	        }
 	        order_mode <- tolower(trimws(as.character(input$ortho_pip_track_order %||% "load")))
-	        if (!order_mode %in% c("load", "organism", "similarity")) {
+	        if (identical(order_mode, "similarity")) {
+	            order_mode <- "taxonomic"
+	        }
+	        if (!order_mode %in% c("load", "taxonomic", "organism")) {
 	            order_mode <- "load"
+	        }
+	        if (identical(order_mode, "taxonomic") && length(ids) > 1L) {
+	            org_map <- tryCatch(organismInfoOrthologous(), error = function(e) list())
+	            titles_map <- tryCatch(titlesOrthologous(), error = function(e) list())
+	            return(order_plot_ids_taxonomically(
+	                ids = ids,
+	                organism_map = org_map,
+	                reference_id = ref_id,
+	                titles_map = titles_map
+	            ))
 	        }
 	        query_ids <- ids[ids != ref_id]
 	        if (identical(order_mode, "organism") && length(query_ids) > 1L) {
@@ -11911,6 +11787,8 @@
             stamp = ""
         ))
 
+        last_pip_reset_sig <- make_state_cell(list(ids = character(0), ref_id = "", span = "", order = ""))
+
         observeEvent(
             list(
                 pipRepresentativePlotIdsOrthologous(),
@@ -11919,15 +11797,32 @@
                 input$ortho_pip_track_order
             ),
             {
+                ids_now <- as.character(pipRepresentativePlotIdsOrthologous() %||% character(0))
+                raw_ref <- trimws(as.character(input$ortho_pip_reference_track %||% ""))
+                transition <- resolve_lastz_reset_transition(
+                    prev_sig = last_pip_reset_sig(),
+                    ids_now = ids_now,
+                    raw_ref = raw_ref,
+                    span = input$ortho_pip_span %||% "gene",
+                    order = input$ortho_pip_track_order %||% "load"
+                )
+                if (!isTRUE(transition$should_reset)) {
+                    return(invisible(NULL))
+                }
+                last_pip_reset_sig(transition$sig)
                 if (isTRUE(pipLocalAlignmentRunningOrthologous())) {
                     shinyjs::enable("ortho_pip_run_alignments")
                     set_popup_loading(FALSE, context = "LASTZ Blocks")
                 }
                 setPipLocalAlignmentStateOrthologous(reset = TRUE)
-                current_ref <- trimws(as.character(pipReferencePlotIdOrthologous() %||% ""))
+                current_ref <- if (nzchar(transition$eff_ref)) {
+                    transition$eff_ref
+                } else {
+                    trimws(as.character(pipReferencePlotIdOrthologous() %||% ""))
+                }
                 pipReferenceAssessmentOrthologous(list(
                     status = "pending",
-                    basis = if (nzchar(trimws(as.character(input$ortho_pip_reference_track %||% "")))) "manual" else "default",
+                    basis = if (nzchar(raw_ref)) "manual" else "default",
                     reference_id = current_ref,
                     summary = "Run local alignments to evaluate the selected reference.",
                     detail = "Changing the reference changes the coordinate projection. The app evaluates only the selected reference against the visible organisms.",
@@ -12124,32 +12019,41 @@
                     )))
                 }
                 app_perf_mark(NULL, sprintf("lastz_blocks_cache_miss pid=%s", as.character(pid)), "ORTHO_LASTZ")
+                force(pid); force(i); force(cache_key)
                 tryCatch(
-                    lastz_future_promise({
-                        qry_seq_result <- tryCatch({
-                            seq_txt <- extract_locus_window_sequence(qry_ctx)
-                            list(ok = TRUE, len = nchar(seq_txt), preview = substr(seq_txt, 1, 50))
-                        }, error = function(e) {
-                            list(ok = FALSE, error = e$message)
-                        })
-                        result <- tryCatch(
-                            run_cached_canonical_lastz(
-                                cache_key = cache_key,
-                                reference_ctx = ref_ctx_local,
-                                query_ctx = qry_ctx,
-                                engine = "lastz"
-                            ),
-                            error = function(e) list(status = "engine_error", stderr = conditionMessage(e), blocks = data.frame(stringsAsFactors = FALSE))
-                        )
+                    lastz_future_promise(
+                        lastz_canonical_future_worker(
+                            cache_key = cache_key,
+                            reference_ctx = reference_ctx,
+                            query_ctx = query_ctx,
+                            engine = engine,
+                            extra_args = extra_args,
+                            base_dir = base_dir,
+                            app_dir = app_dir,
+                            include_query_seq_debug = include_query_seq_debug,
+                            empty_fields = empty_fields
+                        ),
+                        envir = baseenv(),
+                        globals = lastz_canonical_future_globals(
+                            cache_key = cache_key,
+                            reference_ctx = ref_ctx_local,
+                            query_ctx = qry_ctx,
+                            engine = "lastz",
+                            include_query_seq_debug = isTRUE(app_debug_enabled()),
+                            empty_fields = c("blocks")
+                        ),
+                        packages = character(),
+                        seed = FALSE
+                    ) %...>% (function(worker_res) {
                         list(
                             pid = pid,
                             idx = i,
-                            query_seq_result = qry_seq_result,
-                            run = result,
+                            query_seq_result = worker_res$query_seq_result,
+                            run = worker_res$run,
                             cache_key = cache_key,
                             cache_hit = FALSE
                         )
-                    }, seed = FALSE),
+                    }),
                     error = function(e) {
                         promises::promise_resolve(list(
                             pid = pid,
@@ -12261,8 +12165,21 @@
 	            ref_id <- ids[[1]]
 	        }
 	        order_mode <- tolower(trimws(as.character(input$ortho_multipip_track_order %||% "load")))
-	        if (!order_mode %in% c("load", "organism", "similarity")) {
+	        if (identical(order_mode, "similarity")) {
+	            order_mode <- "taxonomic"
+	        }
+	        if (!order_mode %in% c("load", "taxonomic", "organism")) {
 	            order_mode <- "load"
+	        }
+	        if (identical(order_mode, "taxonomic") && length(ids) > 1L) {
+	            org_map <- tryCatch(organismInfoOrthologous(), error = function(e) list())
+	            titles_map <- tryCatch(titlesOrthologous(), error = function(e) list())
+	            return(order_plot_ids_taxonomically(
+	                ids = ids,
+	                organism_map = org_map,
+	                reference_id = ref_id,
+	                titles_map = titles_map
+	            ))
 	        }
 	        query_ids <- ids[ids != ref_id]
 	        if (identical(order_mode, "organism") && length(query_ids) > 1L) {
@@ -12385,6 +12302,8 @@
             stamp = ""
         ))
 
+        last_multipip_reset_sig <- make_state_cell(list(ids = character(0), ref_id = "", span = "", order = ""))
+
         observeEvent(
             list(
                 pipRepresentativePlotIdsOrthologous(),
@@ -12393,15 +12312,32 @@
                 input$ortho_multipip_track_order
             ),
             {
+                ids_now <- as.character(pipRepresentativePlotIdsOrthologous() %||% character(0))
+                raw_ref <- trimws(as.character(input$ortho_multipip_reference_track %||% ""))
+                transition <- resolve_lastz_reset_transition(
+                    prev_sig = last_multipip_reset_sig(),
+                    ids_now = ids_now,
+                    raw_ref = raw_ref,
+                    span = input$ortho_multipip_span %||% "gene",
+                    order = input$ortho_multipip_track_order %||% "load"
+                )
+                if (!isTRUE(transition$should_reset)) {
+                    return(invisible(NULL))
+                }
+                last_multipip_reset_sig(transition$sig)
                 if (isTRUE(multipipLocalAlignmentRunningOrthologous())) {
                     shinyjs::enable("ortho_multipip_run_alignments")
                     set_popup_loading(FALSE, context = "MultiPIP")
                 }
                 setMultipipLocalAlignmentStateOrthologous(reset = TRUE)
-                current_ref <- trimws(as.character(multipipReferencePlotIdOrthologous() %||% ""))
+                current_ref <- if (nzchar(transition$eff_ref)) {
+                    transition$eff_ref
+                } else {
+                    trimws(as.character(multipipReferencePlotIdOrthologous() %||% ""))
+                }
                 multipipReferenceAssessmentOrthologous(list(
                     status = "pending",
-                    basis = if (nzchar(trimws(as.character(input$ortho_multipip_reference_track %||% "")))) "manual" else "default",
+                    basis = if (nzchar(raw_ref)) "manual" else "default",
                     reference_id = current_ref,
                     summary = "Run local alignments to evaluate the selected reference.",
                     detail = "Changing the reference changes the coordinate system. The app evaluates only the selected reference against the visible organisms.",
@@ -12608,32 +12544,41 @@
                     )))
                 }
                 app_perf_mark(NULL, sprintf("multipip_cache_miss pid=%s", as.character(pid)), "ORTHO_LASTZ")
+                force(pid); force(i); force(cache_key)
                 tryCatch(
-                    lastz_future_promise({
-                        qry_seq_result <- tryCatch({
-                            seq_txt <- extract_locus_window_sequence(qry_ctx)
-                            list(ok = TRUE, len = nchar(seq_txt), preview = substr(seq_txt, 1, 50))
-                        }, error = function(e) {
-                            list(ok = FALSE, error = e$message)
-                        })
-                        result <- tryCatch(
-                            run_cached_canonical_lastz(
-                                cache_key = cache_key,
-                                reference_ctx = ref_ctx_local,
-                                query_ctx = qry_ctx,
-                                engine = "lastz"
-                            ),
-                            error = function(e) list(status = "engine_error", stderr = conditionMessage(e), segments = data.frame(stringsAsFactors = FALSE))
-                        )
+                    lastz_future_promise(
+                        lastz_canonical_future_worker(
+                            cache_key = cache_key,
+                            reference_ctx = reference_ctx,
+                            query_ctx = query_ctx,
+                            engine = engine,
+                            extra_args = extra_args,
+                            base_dir = base_dir,
+                            app_dir = app_dir,
+                            include_query_seq_debug = include_query_seq_debug,
+                            empty_fields = empty_fields
+                        ),
+                        envir = baseenv(),
+                        globals = lastz_canonical_future_globals(
+                            cache_key = cache_key,
+                            reference_ctx = ref_ctx_local,
+                            query_ctx = qry_ctx,
+                            engine = "lastz",
+                            include_query_seq_debug = isTRUE(app_debug_enabled()),
+                            empty_fields = c("segments")
+                        ),
+                        packages = character(),
+                        seed = FALSE
+                    ) %...>% (function(worker_res) {
                         list(
                             pid = pid,
                             idx = i,
-                            query_seq_result = qry_seq_result,
-                            run = result,
+                            query_seq_result = worker_res$query_seq_result,
+                            run = worker_res$run,
                             cache_key = cache_key,
                             cache_hit = FALSE
                         )
-                    }, seed = FALSE),
+                    }),
                     error = function(e) {
                         promises::promise_resolve(list(
                             pid = pid,
@@ -15088,15 +15033,6 @@
     }
 
     set_batch_search_state <- function(mode = "", total = 0L) {
-        if (!isTRUE(session_alive())) return(invisible(FALSE))
-        if (any(vapply(isolate(searchRunState()), function(x) isTRUE(x$active), logical(1)))) {
-            return(invisible(FALSE))
-        }
-        searchBatchOwner$generation <- searchBatchOwner$generation + 1
-        for (panel in c("homologous", "orthologous")) {
-            pending_id <- stateHelpersDomain$get_search_request_id(panel)
-            if (!is.null(pending_id)) stateHelpersDomain$cancel_search_request(panel, pending_id)
-        }
         mode_txt <- tolower(trimws(as.character(mode %||% "")))
         if (!mode_txt %in% c("homologous", "orthologous")) {
             mode_txt <- ""
@@ -15114,14 +15050,21 @@
         invisible(NULL)
     }
 
+    # Selected loci travel as character vectors: values are stable lookup IDs,
+    # optional names are the selected search terms. Plain text searches have no names.
+    search_term_for_display <- function(gene) {
+        term <- names(gene)
+        if (length(term) && !is.na(term[[1L]]) && nzchar(term[[1L]])) term[[1L]] else as.character(gene)
+    }
+
     take_next_batch_gene <- function() {
-        q <- isolate(trimws(as.character(batchSearchQueue() %||% character(0))))
+        q <- isolate(trimws(batchSearchQueue() %||% character(0)))
         q <- q[nzchar(q)]
         if (length(q) == 0L) {
             batchSearchQueue(character())
             return("")
         }
-        next_gene <- as.character(q[[1]] %||% "")
+        next_gene <- q[1L]
         if (length(q) > 1L) {
             batchSearchQueue(q[-1])
         } else {
@@ -15130,43 +15073,30 @@
         next_gene
     }
 
-    dispatch_next_batch_search <- function(mode = "", delay_sec = 0.08,
-                                           batch_id = searchBatchOwner$generation, operation_id = NULL) {
-        force(batch_id); force(operation_id)
+    dispatch_next_batch_search <- function(mode = "", delay_sec = 0.08) {
         mode_txt <- tolower(trimws(as.character(mode %||% "")))
         if (!mode_txt %in% c("homologous", "orthologous")) {
             return(invisible(FALSE))
         }
 
         dispatch <- function() {
-            if (!isTRUE(session_alive()) || !identical(batch_id, searchBatchOwner$generation)) return(invisible(FALSE))
-            if (!is.null(operation_id) && !owns_search_run(mode_txt, operation_id, terminal = TRUE)) return(invisible(FALSE))
-            # A newer browser/preparation request gets admission first. Do not
-            # consume the batch queue or overwrite its inputs while it is pending.
-            pending_request <- any(vapply(c("homologous", "orthologous"), function(panel) {
-                !is.null(stateHelpersDomain$get_search_request_id(panel))
-            }, logical(1)))
-            if (pending_request) {
-                session_later(dispatch, delay = secondary_work_retry_delay_sec)
-                return(invisible(FALSE))
-            }
-            next_gene <- trimws(as.character(take_next_batch_gene() %||% ""))
+            next_gene <- take_next_batch_gene()
             if (!nzchar(next_gene)) {
                 batchSearchMode("")
                 batchSearchRemaining(0L)
                 reset_homo_batch_summary()
-                clear_search_inputs_if_unowned(mode_txt)
+                clear_all_gene_search_inputs()
                 return(invisible(FALSE))
             }
 
-            updateTextInput(session, "global_search_query", value = next_gene)
-            updateTextInput(session, "global_search_query_collapsed", value = next_gene)
+            updateTextInput(session, "global_search_query", value = search_term_for_display(next_gene))
+            updateTextInput(session, "global_search_query_collapsed", value = search_term_for_display(next_gene))
 
             if (identical(mode_txt, "orthologous")) {
                 updateTextInput(session, "gene_name", value = next_gene)
                 execute_orthologous_search(gene_override = next_gene, origin = "global_batch")
             } else {
-                updateTextInput(session, "filter1", value = next_gene)
+                updateTextInput(session, "filter1", value = search_term_for_display(next_gene))
                 execute_homologous_search(gene_override = next_gene, origin = "global_batch")
             }
             invisible(TRUE)
@@ -15185,9 +15115,7 @@
     }
 
     queue_global_batch_search <- function(genes, target_mode = "homologous") {
-        if (!isTRUE(session_alive())) return(invisible(FALSE))
-        if (any(vapply(isolate(searchRunState()), function(x) isTRUE(x$active), logical(1)))) return(invisible(FALSE))
-        q <- trimws(as.character(genes %||% character(0)))
+        q <- trimws(genes %||% character(0))
         q <- q[nzchar(q)]
         if (length(q) == 0L) {
             batchSearchQueue(character())
@@ -15210,44 +15138,7 @@
         invisible(TRUE)
     }
 
-    finalize_search_cleanup <- function(mode, operation_id, batch_id) {
-        if (!owns_search_run(mode, operation_id) ||
-            !identical(batch_id, searchBatchOwner$generation)) return(invisible(FALSE))
-        previous <- searchOperationBatch[[mode]]
-        if (is.list(previous) && identical(previous$id, operation_id) && isTRUE(previous$cleaned)) return(invisible(FALSE))
-        searchOperationBatch[[mode]] <- list(id = operation_id, generation = batch_id, cleaned = TRUE)
-        advance_search_batch(mode, batch_id, operation_id)
-    }
-
-    # A rejected preflight never became an operation. Retire only its request,
-    # and advance only the batch generation to which that request belonged.
-    finalize_search_request <- function(mode, request_id) {
-        if (!search_request_is_current(mode, request_id)) return(invisible(FALSE))
-        payload <- searchRequestPayload[[mode]]
-        stateHelpersDomain$cancel_search_request(mode, request_id)
-        if (!is.list(payload) || !identical(payload$id, request_id) ||
-            !identical(payload$origin, "global_batch") ||
-            !identical(payload$batch_id, searchBatchOwner$generation) ||
-            !identical(isolate(batchSearchMode()), mode) ||
-            isolate(batchSearchRemaining()) < 1L) return(invisible(FALSE))
-        advance_search_batch(mode, payload$batch_id)
-    }
-
-    clear_search_inputs_if_unowned <- function(mode) {
-        if (!isTRUE(session_alive())) return(invisible(FALSE))
-        states <- isolate(searchRunState())
-        for (panel in c("homologous", "orthologous")) {
-            if (!is.null(stateHelpersDomain$get_search_request_id(panel)) ||
-                (!identical(panel, mode) && identical(states[[panel]]$status, "running"))) return(invisible(FALSE))
-        }
-        clear_all_gene_search_inputs()
-        invisible(TRUE)
-    }
-
-    # Shared by accepted-operation cleanup and owned preflight rejection.
-    advance_search_batch <- function(mode, batch_id, operation_id = NULL) {
-        if (!isTRUE(session_alive()) || !identical(batch_id, searchBatchOwner$generation)) return(invisible(FALSE))
-        if (!is.null(operation_id) && !owns_search_run(mode, operation_id)) return(invisible(FALSE))
+    finalize_search_cleanup <- function(mode = "") {
         mode_txt <- tolower(trimws(as.character(mode %||% "")))
         active_mode <- tolower(trimws(as.character(batchSearchMode() %||% "")))
         remaining <- suppressWarnings(as.integer(batchSearchRemaining() %||% 0L))
@@ -15262,7 +15153,7 @@
         if (!is_active_batch) {
             batchSearchQueue(character())
             reset_homo_batch_summary()
-            clear_search_inputs_if_unowned(mode_txt)
+            clear_all_gene_search_inputs()
             return(invisible(NULL))
         }
 
@@ -15274,7 +15165,7 @@
             batchSearchMode("")
             batchSearchRemaining(0L)
             batchSearchQueue(character())
-            clear_search_inputs_if_unowned(mode_txt)
+            clear_all_gene_search_inputs()
         } else {
             batchSearchRemaining(remaining)
             queued_genes <- trimws(as.character(batchSearchQueue() %||% character(0)))
@@ -15285,62 +15176,29 @@
                 }
                 batchSearchMode("")
                 batchSearchRemaining(0L)
-                clear_search_inputs_if_unowned(mode_txt)
+                clear_all_gene_search_inputs()
                 return(invisible(NULL))
             }
-            dispatch_next_batch_search(mode_txt, delay_sec = 0.10,
-                                       batch_id = batch_id, operation_id = operation_id)
+            dispatch_next_batch_search(mode_txt, delay_sec = 0.10)
         }
         invisible(NULL)
     }
 
-    execute_homologous_search <- function(gene_override = NULL, origin = "local", request_id = searchDispatchContext$homologous) {
-        if (is.null(request_id)) {
-            request <- request_search_run("homologous")
-            if (!isTRUE(request$ok)) return(invisible(FALSE))
-            request_id <- request$id
-        }
-        if (is.null(search_event_payload("homologous", request_id, ""))) return(invisible(FALSE))
-        ticket <- stateHelpersDomain$prepare_search_dispatch("homologous", request_id)
-        if (is.null(ticket)) return(invisible(FALSE))
-        gene_txt <- trimws(as.character(gene_override %||% ""))
-        if (!nzchar(gene_txt)) gene_txt <- trimws(as.character(isolate(input$filter1) %||% ""))
-        searchRequestPayload$homologous <- list(id = request_id, gene = gene_txt, origin = origin, batch_id = searchBatchOwner$generation)
+    execute_homologous_search <- function(gene_override = NULL, origin = "local") {
+        gene_txt <- trimws(gene_override %||% "")
         pendingHomoSearchOrigin(as.character(origin %||% "local"))
         if (nzchar(gene_txt)) {
             pendingHomoSearchGene(gene_txt)
-            updateTextInput(session, "filter1", value = gene_txt)
+            updateTextInput(session, "filter1", value = search_term_for_display(gene_txt))
         } else {
             pendingHomoSearchGene(NULL)
         }
-        session$sendCustomMessage("cgv_trigger_homo_search", c(ticket, list(origin = as.character(origin %||% "local"))))
+        session$sendCustomMessage("cgv_trigger_homo_search", list(origin = as.character(origin %||% "local")))
         invisible(TRUE)
     }
 
-    execute_orthologous_search <- function(gene_override = NULL, origin = "local", request_id = searchDispatchContext$orthologous,
-                                         reference_anchor = NULL) {
-        if (is.null(request_id)) {
-            request <- request_search_run("orthologous")
-            if (!isTRUE(request$ok)) return(invisible(FALSE))
-            request_id <- request$id
-        }
-        if (is.null(search_event_payload("orthologous", request_id, ""))) return(invisible(FALSE))
-        ticket <- stateHelpersDomain$prepare_search_dispatch("orthologous", request_id)
-        if (is.null(ticket)) return(invisible(FALSE))
+    execute_orthologous_search <- function(gene_override = NULL, origin = "local") {
         gene_txt <- trimws(as.character(gene_override %||% ""))
-        if (!nzchar(gene_txt)) gene_txt <- trimws(as.character(isolate(input$gene_name) %||% ""))
-        previous_payload <- searchRequestPayload$orthologous
-        reference_anchor <- if (!missing(reference_anchor)) {
-            reference_anchor
-        } else if (is.list(previous_payload) && identical(previous_payload$id, request_id) &&
-                   "reference_anchor" %in% names(previous_payload)) {
-            previous_payload$reference_anchor
-        } else isolate(pendingOrthoReferenceAnchor())
-        searchRequestPayload$orthologous <- list(id = request_id, gene = gene_txt, origin = origin,
-            batch_id = searchBatchOwner$generation, reference_anchor = reference_anchor,
-            source_key = previous_payload$source_key %||% orthologous_search_source_key(),
-            preparation_token = previous_payload$preparation_token %||% isolate(searchPreparationTokenOrtho()))
-        pendingOrthoReferenceAnchor(NULL)
         pendingOrthoSearchOrigin(as.character(origin %||% "local"))
         if (nzchar(gene_txt)) {
             pendingOrthoSearchGene(gene_txt)
@@ -15348,7 +15206,7 @@
         } else {
             pendingOrthoSearchGene(NULL)
         }
-        session$sendCustomMessage("cgv_trigger_ortho_search", c(ticket, list(origin = as.character(origin %||% "local"))))
+        session$sendCustomMessage("cgv_trigger_ortho_search", list(origin = as.character(origin %||% "local")))
         invisible(TRUE)
     }
 
@@ -15426,7 +15284,7 @@
             invisible(TRUE)
         }
         if (!identical(active_panel, source_panel) && requireNamespace("later", quietly = TRUE)) {
-            schedule_search_dispatch(source_panel, dispatch_neighbor_search, delay = 0.08)
+            session_later(dispatch_neighbor_search, delay = 0.08)
         } else {
             dispatch_neighbor_search()
         }
@@ -15437,10 +15295,6 @@
         if (!isTRUE(searchPreparationReadyHomo())) return(invisible(NULL))
         pending <- isolate(pendingPreparedSearchHomo())
         if (!is.list(pending)) return(invisible(NULL))
-        if (!search_request_is_current("homologous", pending$request_id)) {
-            pendingPreparedSearchHomo(NULL)
-            return(invisible(NULL))
-        }
         if (!identical(
             suppressWarnings(as.integer(pending$token %||% NA_integer_)),
             suppressWarnings(as.integer(isolate(searchPreparationTokenHomo()) %||% NA_integer_))
@@ -15451,7 +15305,7 @@
         pendingPreparedSearchHomo(NULL)
         execute_homologous_search(
             gene_override = as.character(pending$gene %||% ""),
-            origin = as.character(pending$origin %||% "queued"), request_id = pending$request_id
+            origin = as.character(pending$origin %||% "queued")
         )
         invisible(NULL)
     }, ignoreInit = TRUE)
@@ -15474,10 +15328,6 @@
         if (!isTRUE(searchPreparationReadyOrtho())) return(invisible(NULL))
         pending <- isolate(pendingPreparedSearchOrtho())
         if (!is.list(pending)) return(invisible(NULL))
-        if (!search_request_is_current("orthologous", pending$request_id)) {
-            pendingPreparedSearchOrtho(NULL)
-            return(invisible(NULL))
-        }
         if (!identical(
             suppressWarnings(as.integer(pending$token %||% NA_integer_)),
             suppressWarnings(as.integer(isolate(searchPreparationTokenOrtho()) %||% NA_integer_))
@@ -15488,7 +15338,7 @@
         pendingPreparedSearchOrtho(NULL)
         execute_orthologous_search(
             gene_override = as.character(pending$gene %||% ""),
-            origin = as.character(pending$origin %||% "queued"), request_id = pending$request_id
+            origin = as.character(pending$origin %||% "queued")
         )
         invisible(NULL)
     }, ignoreInit = TRUE)
@@ -15765,24 +15615,21 @@
         species_id <- trimws(as.character(payload$species_id %||% ""))
         gene <- trimws(as.character(payload$gene %||% ""))
         if (!nzchar(species_id) || !nzchar(gene)) return(invisible(NULL))
-        request <- request_search_run("homologous")
-        if (!isTRUE(request$ok)) return(invisible(NULL))
         updateTabsetPanel(session, "navtabs", selected = "homologous")
         updateRadioButtons(session, "homo_data_mode", selected = "preloaded")
         updateTextInput(session, "filter1", value = gene)
-        launch <- function() session$sendCustomMessage("cgv:catalog-open-multigene", list(species_id = species_id, gene = gene, request_id = searchDispatchContext$homologous))
-        schedule_search_dispatch("homologous", launch, delay = 0.12, request_id = request$id)
+        launch <- function() session$sendCustomMessage("cgv:catalog-open-multigene", list(species_id = species_id, gene = gene))
+        if (requireNamespace("later", quietly = TRUE)) session_later(launch, delay = 0.12) else launch()
         invisible(TRUE)
     }, ignoreInit = TRUE, ignoreNULL = TRUE)
 
     observeEvent(input$catalog_multigene_ready, {
         payload <- input$catalog_multigene_ready %||% list()
-        if (!search_request_is_current("homologous", payload$request_id)) return(invisible(NULL))
         species_id <- trimws(as.character(payload$species_id %||% ""))
         gene <- trimws(as.character(payload$gene %||% ""))
         if (!nzchar(species_id) || !nzchar(gene)) return(invisible(NULL))
         updateTextInput(session, "filter1", value = gene)
-        execute_homologous_search(gene_override = gene, origin = "gene_catalog", request_id = payload$request_id)
+        execute_homologous_search(gene_override = gene, origin = "gene_catalog")
         invisible(TRUE)
     }, ignoreInit = TRUE, ignoreNULL = TRUE)
 
@@ -15798,19 +15645,16 @@
         }
         species_ids <- unique(as.character(chosen$organism_id))
         gene <- trimws(as.character(isolate(catalogSearchLastTerm()) %||% ""))
-        request <- request_search_run("orthologous")
-        if (!isTRUE(request$ok)) return(invisible(NULL))
         updateTabsetPanel(session, "navtabs", selected = "orthologous")
         updateRadioButtons(session, "ortho_data_mode", selected = "preloaded")
         updateTextInput(session, "gene_name", value = gene)
-        launch <- function() session$sendCustomMessage("cgv:catalog-open-cross", list(species_ids = species_ids, gene = gene, request_id = searchDispatchContext$orthologous))
-        schedule_search_dispatch("orthologous", launch, delay = 0.12, request_id = request$id)
+        launch <- function() session$sendCustomMessage("cgv:catalog-open-cross", list(species_ids = species_ids, gene = gene))
+        if (requireNamespace("later", quietly = TRUE)) session_later(launch, delay = 0.12) else launch()
         invisible(TRUE)
     }, ignoreInit = TRUE, ignoreNULL = TRUE)
 
     observeEvent(input$catalog_cross_ready, {
         payload <- input$catalog_cross_ready %||% list()
-        if (!search_request_is_current("orthologous", payload$request_id)) return(invisible(NULL))
         gene <- trimws(as.character(payload$gene %||% ""))
         species_ids <- unique(trimws(as.character(payload$species_ids %||% character(0))))
         if (!nzchar(gene) || length(species_ids) < 2L) return(invisible(NULL))
@@ -15820,7 +15664,7 @@
             tone = "info",
             clear = TRUE
         )
-        execute_orthologous_search(gene_override = gene, origin = "gene_catalog", request_id = payload$request_id)
+        execute_orthologous_search(gene_override = gene, origin = "gene_catalog")
         invisible(TRUE)
     }, ignoreInit = TRUE, ignoreNULL = TRUE)
     }
@@ -15860,9 +15704,10 @@
             return(invisible(NULL))
         }
 
-        is_batch <- length(query_batch) > 1L
-        if (identical(set_batch_search_state(target_mode, length(query_batch)), FALSE)) return(invisible(NULL))
         updateTabsetPanel(session, "navtabs", selected = target_mode)
+
+        is_batch <- length(query_batch) > 1L
+        set_batch_search_state(target_mode, length(query_batch))
         first_query <- as.character(query_batch[1] %||% "")
         updateTextInput(session, "global_search_query", value = first_query)
         updateTextInput(session, "global_search_query_collapsed", value = first_query)
@@ -15912,7 +15757,7 @@
         needs_tab_settle <- !identical(as.character(active_panel %||% ""), as.character(target_mode %||% ""))
         delay_dispatch <- if (isTRUE(needs_tab_settle)) 0.08 else 0
         if (requireNamespace("later", quietly = TRUE) && delay_dispatch > 0) {
-            schedule_search_dispatch(target_mode, dispatch_single, delay = delay_dispatch)
+            session_later(dispatch_single, delay = delay_dispatch)
         } else {
             dispatch_single()
         }
@@ -15943,11 +15788,13 @@
             }
 
             if (identical(mode_txt, "orthologous")) {
+                updateTextInput(session, "gene_name", value = gene_txt)
                 execute_orthologous_search(gene_override = gene_txt, origin = "enter")
                 return(invisible(TRUE))
             }
 
             if (identical(mode_txt, "homologous")) {
+                updateTextInput(session, "filter1", value = gene_txt)
                 execute_homologous_search(gene_override = gene_txt, origin = "enter")
                 return(invisible(TRUE))
             }
@@ -15991,6 +15838,7 @@
         requires_confirmation <- isTRUE(item$requires_confirmation %||% FALSE)
         list(
             gene = display_gene,
+            display_query = trimws(as.character(item$display_query %||% display_gene)),
             plot_gene = plot_gene,
             local_gene_id = local_gene_id,
             local_symbol = trimws(as.character(item$local_symbol %||% "")),
@@ -16042,7 +15890,10 @@
                 trimws(as.character(item$gene %||% item$plot_gene %||% ""))
             }
         }, character(1))
-        genes <- unique(genes[!is.na(genes) & nzchar(genes)])
+        if (identical(mode_txt, "homologous")) {
+            names(genes) <- vapply(items, function(item) item$display_query %||% item$gene, character(1))
+        }
+        genes <- genes[!is.na(genes) & nzchar(genes) & !duplicated(genes)]
         if (length(genes) == 0L) return(invisible(NULL))
         if (identical(mode_txt, "orthologous")) {
             first_gene <- genes[[1]]
@@ -16051,8 +15902,7 @@
             set_batch_search_state("homologous", length(genes))
             queue_global_batch_search(genes, target_mode = "homologous")
         } else {
-            first_gene <- genes[[1]]
-            execute_homologous_search(gene_override = first_gene, origin = "suggestion")
+            execute_homologous_search(gene_override = genes[1L], origin = "suggestion")
         }
         invisible(TRUE)
     }
@@ -16062,7 +15912,8 @@
         external_items <- items[vapply(items, function(item) isTRUE(item$requires_confirmation %||% FALSE), logical(1))]
         external_items <- external_items[seq_len(min(length(external_items), 8L))]
         item_nodes <- lapply(external_items, function(item) {
-            display_gene <- trimws(as.character(item$gene %||% ""))
+            display_gene <- if (identical(mode_txt, "homologous")) item$display_query %||% item$gene else item$gene
+            display_gene <- trimws(as.character(display_gene %||% ""))
             local_gene_id <- trimws(as.character(item$local_gene_id %||% item$plot_gene %||% ""))
             local_symbol <- trimws(as.character(item$local_symbol %||% ""))
             source_db <- trimws(as.character(item$source_db %||% "external alias index"))
@@ -16152,7 +16003,10 @@
             if (length(genes) == 0L && nzchar(gene_txt)) {
                 genes <- gene_txt
             }
-            genes <- unique(genes)
+            if (identical(mode_txt, "homologous") && length(payload$display_queries) == length(genes)) {
+                names(genes) <- as.character(payload$display_queries)
+            }
+            genes <- genes[!duplicated(genes)]
             if (!mode_txt %in% c("homologous", "orthologous") || length(genes) == 0L) {
                 return(invisible(NULL))
             }
@@ -16160,8 +16014,6 @@
             if (identical(mode_txt, "orthologous")) {
                 first_gene <- genes[[1]]
                 original_query <- trimws(as.character(payload$query %||% first_gene))
-                request <- request_search_run("orthologous")
-                if (!isTRUE(request$ok)) return(invisible(NULL))
                 pendingOrthoReferenceAnchor(list(
                     local_gene_id = trimws(as.character(payload$local_gene_id %||% first_gene)),
                     organism_id = trimws(as.character(payload$organism_id %||% "")),
@@ -16170,15 +16022,14 @@
                 ))
                 execute_orthologous_search(
                     gene_override = if (nzchar(original_query)) original_query else first_gene,
-                    origin = "orthology_reference", request_id = request$id
+                    origin = "orthology_reference"
                 )
             } else if (length(genes) > 1L) {
                 genes <- genes[seq_len(min(length(genes), 24L))]
                 set_batch_search_state("homologous", length(genes))
                 queue_global_batch_search(genes, target_mode = "homologous")
             } else {
-                first_gene <- genes[[1]]
-                execute_homologous_search(gene_override = first_gene, origin = "suggestion")
+                execute_homologous_search(gene_override = genes[1L], origin = "suggestion")
             }
         },
         ignoreInit = TRUE
@@ -16192,17 +16043,16 @@
             if (!mode_txt %in% c("homologous", "orthologous") || !nzchar(gene_txt)) {
                 return(invisible(NULL))
             }
-            request <- request_search_run(mode_txt)
-            if (!isTRUE(request$ok)) return(invisible(NULL))
             removeModal()
+            mark_external_alias_search_for_gene(mode_txt, gene_txt)
             if (identical(mode_txt, "orthologous")) {
                 pendingOrthoSearchGene(gene_txt)
                 updateTextInput(session, "gene_name", value = gene_txt)
-                execute_orthologous_search(gene_override = gene_txt, origin = "external_alias", request_id = request$id)
+                session$sendCustomMessage("cgv_trigger_ortho_search", list(gene = gene_txt, external_alias = TRUE))
             } else {
                 pendingHomoSearchGene(gene_txt)
                 updateTextInput(session, "filter1", value = gene_txt)
-                execute_homologous_search(gene_override = gene_txt, origin = "external_alias", request_id = request$id)
+                session$sendCustomMessage("cgv_trigger_homo_search", list(gene = gene_txt, external_alias = TRUE))
             }
         },
         ignoreInit = TRUE
@@ -16239,7 +16089,7 @@
 
             if (!isTRUE(deletion_confirmation_enabled())) {
                 if (identical(active_panel, "orthologous")) {
-                    cancel_orthologous_background_rescue("clear_visualizations", capture_orthologous_cancellation_owner())
+                    cancel_orthologous_background_rescue("clear_visualizations")
                 }
                 run_clear_selected_visualizations(active_panel = active_panel, include_other = FALSE)
                 return(invisible(NULL))
@@ -16305,7 +16155,7 @@
             }
             include_other <- isTRUE(input$clear_all_visualizations_include_other_tab %||% FALSE)
             if (identical(active_panel, "orthologous") || isTRUE(include_other)) {
-                cancel_orthologous_background_rescue("clear_visualizations", capture_orthologous_cancellation_owner())
+                cancel_orthologous_background_rescue("clear_visualizations")
             }
             run_clear_selected_visualizations(active_panel = active_panel, include_other = include_other)
         },
@@ -16313,52 +16163,27 @@
     )
 
     # Gene-lock (ortho): user confirmed clearing existing results to search a different gene
-    observeEvent(input$cgv_search_confirmation_accepted,
+    observeEvent(input$confirm_ortho_gene_change_btn,
         {
-            accepted <- input$cgv_search_confirmation_accepted %||% list()
-            if (!identical(accepted$mode, "orthologous")) return(invisible(NULL))
-            pending <- pendingOrthoGeneChange()
-            if (!is.list(pending) || !identical(accepted$request_id, pending$request_id) ||
-                !search_request_is_current("orthologous", pending$request_id)) return(invisible(NULL))
-            payload <- searchRequestPayload$orthologous
-            if (!is.list(payload) || !identical(payload$id, pending$request_id) ||
-                !identical(payload$source_key, orthologous_search_source_key()) ||
-                !identical(payload$preparation_token, isolate(searchPreparationTokenOrtho()))) return(invisible(NULL))
             removeModal()
-            gene <- as.character(pending$gene %||% "")
+            gene <- as.character(pendingOrthoGeneChange() %||% "")
             pendingOrthoGeneChange(NULL)
             if (!nzchar(gene)) return(invisible(NULL))
             # Clear orthologous visualizations, reset gene lock, then retrigger search
-            cancel_orthologous_background_rescue("gene_change", capture_orthologous_cancellation_owner())
+            cancel_orthologous_background_rescue("gene_change")
             run_clear_selected_visualizations(active_panel = "orthologous", include_other = FALSE)
             lastOrthoSearchedGene("")
             pendingOrthoSearchGene(gene)
-            execute_orthologous_search(gene_override = gene,
-                origin = if (identical(pending$origin, "external_alias")) "external_alias" else "confirmation",
-                reference_anchor = pending$reference_anchor)
+            session$sendCustomMessage("cgv_trigger_ortho_search", list())
         },
         ignoreInit = TRUE
     )
 
-    observeEvent(input$cgv_search_confirmation_closed, {
-        payload <- input$cgv_search_confirmation_closed %||% list()
-        mode <- as.character(payload$mode %||% "")
-        request_id <- as.character(payload$request_id %||% "")
-        if (mode %in% c("homologous", "orthologous") && search_request_is_current(mode, request_id)) {
-            cancel_search_operation(mode, request_id)
-        }
-    }, ignoreInit = TRUE)
-
     # Organism-lock (homo): user confirmed clearing existing results to continue with new organism
-    observeEvent(input$cgv_search_confirmation_accepted,
+    observeEvent(input$confirm_homo_organism_change_btn,
         {
-            accepted <- input$cgv_search_confirmation_accepted %||% list()
-            if (!identical(accepted$mode, "homologous")) return(invisible(NULL))
-            pending <- pendingHomoOrganismChange()
-            if (!is.list(pending) || !identical(accepted$request_id, pending$request_id) ||
-                !search_request_is_current("homologous", pending$request_id)) return(invisible(NULL))
             removeModal()
-            gene <- as.character(pending$gene %||% "")
+            gene <- pendingHomoOrganismChange() %||% ""
             pendingHomoOrganismChange(NULL)
             if (!nzchar(gene)) return(invisible(NULL))
             # Clear homologous visualizations, then retrigger search with the stored gene
@@ -16366,8 +16191,7 @@
             lastConfirmedHomoSpeciesId("")
             lastConfirmedHomoDataMode("")
             pendingHomoSearchGene(gene)
-            execute_homologous_search(gene_override = gene,
-                origin = if (identical(pending$origin, "external_alias")) "external_alias" else "confirmation")
+            session$sendCustomMessage("cgv_trigger_homo_search", list())
         },
         ignoreInit = TRUE
     )
@@ -16383,67 +16207,6 @@
         },
         contentType = "application/octet-stream"
     )
-
-    invalidate_work_session_ownership <- function() {
-        if (!isTRUE(session_alive())) return(invisible(FALSE))
-        owners <- isolate(searchRunState())
-        rescue_owner <- capture_orthologous_cancellation_owner()
-        for (mode in c("homologous", "orthologous")) {
-            pending <- stateHelpersDomain$get_search_request_id(mode)
-            id <- owners[[mode]]$id
-            if (!is.null(id)) cancel_search_operation(mode, id)
-            if (!is.null(pending)) cancel_search_operation(mode, pending)
-            stateHelpersDomain$retire_search_owner(mode, id)
-            invalidate_search_preparation(mode, ready = TRUE)
-        }
-        cancel_orthologous_background_rescue("work_session_restore", rescue_owner)
-        searchBatchOwner$generation <- searchBatchOwner$generation + 1
-        batchSearchMode(""); batchSearchRemaining(0L); batchSearchQueue(character())
-        reset_homo_batch_summary()
-        cancel_autocomplete_background("filter1"); cancel_autocomplete_background("gene_name")
-        cancel_homo_auto_render_queue(); cancel_ortho_auto_render_queue()
-        reset_ortho_first_paint_gate(NULL)
-        for (cache in list(pendingMetricsBuilds, pendingMetricsPlotIds)) {
-            keys <- ls(cache, all.names = TRUE)
-            if (length(keys)) rm(list = keys, envir = cache)
-        }
-        for (mode in c("homo", "ortho")) clear_cache_env_prefix(plotMetricsPayloadCache, paste0(mode, "::id::"))
-        pendingHomoSearchGene(NULL); pendingOrthoSearchGene(NULL)
-        pendingHomoSearchOrigin("local"); pendingOrthoSearchOrigin("local")
-        pendingOrthoReferenceAnchor(NULL); pendingPartialGeneAliasConfirmation(NULL)
-        pendingHomoOrganismChange(NULL); pendingOrthoGeneChange(NULL)
-        pendingPlotDeleteOwner(NULL); pendingPlotDeletePanel(""); pendingPlotDeleteId("")
-        # Reset existing view tokens; active alignment/cache producers are untouched.
-        homoPipLocalAlignmentState(list(status = "idle", runs = list(), contexts = list(), reference_id = "", query_ids = character(0), stamp = ""))
-        homoMultipipLocalAlignmentState(list(status = "idle", runs = list(), contexts = list(), reference_id = "", query_ids = character(0), stamp = ""))
-        if (exists("setPipLocalAlignmentStateOrthologous", mode = "function")) setPipLocalAlignmentStateOrthologous(reset = TRUE)
-        if (exists("setMultipipLocalAlignmentStateOrthologous", mode = "function")) setMultipipLocalAlignmentStateOrthologous(reset = TRUE)
-        stringNetworkRequestState$id <- ""
-        report_state <- get0("sharedAnalysisDomain", envir = environment(invalidate_work_session_ownership), inherits = FALSE)
-        if (!is.null(report_state)) {
-            pending_report <- isolate(report_state$pending)
-            report_state$pending <- NULL
-            report_state$busy <- FALSE
-            report_state$missing <- character(0)
-            report_state$error <- ""
-            report_state$alignment_request <- NULL
-            if (is.list(pending_report)) {
-                session$sendCustomMessage("cgv:restore-report-modes", list(request_id = pending_report$request_id))
-            }
-        }
-        invisible(TRUE)
-    }
-
-    restore_work_session_search_locks <- function(app) {
-        if (!isTRUE(session_alive())) return(invisible(FALSE))
-        meta <- isolate(plotGeneMetaOrthologous())[as.character(isolate(activePlotIdsOrthologous()))]
-        queries <- unique(unlist(lapply(meta, function(x) as.character(x$query_gene_input %||% x$query_gene %||% ""))))
-        queries <- queries[nzchar(queries)]
-        lastOrthoSearchedGene(if (length(queries) == 1L) queries[[1L]] else "")
-        lastConfirmedHomoDataMode(as.character(app$homo_data_mode %||% "preloaded"))
-        lastConfirmedHomoSpeciesId(as.character(app$homo_preloaded_species %||% ""))
-        invisible(TRUE)
-    }
 
     observeEvent(input$load_work_session_btn,
         {
@@ -17321,12 +17084,11 @@
     observeEvent(input$ortho_ncbi_download_all_btn, {
         queue <- ncbiQueueOrtho()
         req(length(queue) > 0)
-        queue_ids <- vapply(queue, function(q) as.character(q$accession %||% q$preloaded_id %||% ""), character(1))
+        queue_key <- paste(vapply(queue, function(q) as.character(q$accession %||% q$preloaded_id %||% ""), character(1)), collapse = "|")
         handle_ortho_source_change(
-            orthologous_search_source_key(ncbi_ids = queue_ids),
+            paste("ncbi", queue_key, sep = "::"),
             reason = "loading NCBI organism set"
         )
-        orthoPreparedNcbiSourceIds(queue_ids)
         orthoPreparedNcbiOrganisms(list())
 
         det_list <- list()
@@ -17493,7 +17255,6 @@
             if (!identical(restore_state, "none")) {
                 if (identical(restore_state, "complete")) {
                     lastObservedHomoSourceKey(homo_source_key)
-                    searchPreparationReadyHomo(TRUE)
                 }
                 return(invisible(NULL))
             }
@@ -17732,12 +17493,20 @@
             selection_state <- ortho_preloaded_selection_debounced()
             ortho_mode <- as.character(selection_state$mode %||% "")
             selected_preloaded_ids <- as.character(selection_state$ids %||% character(0))
-            ortho_source_key <- orthologous_search_source_key(mode = ortho_mode, preloaded_ids = selected_preloaded_ids)
+            ortho_key_detail <- if (ortho_mode %in% c("preloaded", "mixed")) {
+                paste(selected_preloaded_ids, collapse = "|")
+            } else if (identical(ortho_mode, "ncbi")) {
+                paste(names(isolate(orthoPreparedNcbiOrganisms()) %||% list()), collapse = "|")
+            } else if (identical(ortho_mode, "upload")) {
+                paste(as.character(input$files$datapath %||% character(0)), collapse = "|")
+            } else {
+                ""
+            }
+            ortho_source_key <- paste(ortho_mode, ortho_key_detail, sep = "::")
             restore_state <- consume_session_source_restore("orthologous", ortho_source_key)
             if (!identical(restore_state, "none")) {
                 if (identical(restore_state, "complete")) {
                     lastObservedOrthoSourceKey(ortho_source_key)
-                    searchPreparationReadyOrtho(TRUE)
                 }
                 return(invisible(NULL))
             }
@@ -18037,8 +17806,17 @@
             lastObservedHomoSourceKey(paste(homo_mode, homo_key_detail, sep = "::"))
         } else if (identical(restored_input, "ortho_preloaded_species")) {
             ortho_mode <- as.character(isolate(input$ortho_data_mode) %||% "")
+            ortho_key_detail <- if (ortho_mode %in% c("preloaded", "mixed")) {
+                paste(sort(as.character(isolate(input$ortho_preloaded_species) %||% character(0))), collapse = "|")
+            } else if (identical(ortho_mode, "ncbi")) {
+                paste(names(isolate(orthoPreparedNcbiOrganisms()) %||% list()), collapse = "|")
+            } else if (identical(ortho_mode, "upload")) {
+                paste(as.character(isolate(input$files$datapath) %||% character(0)), collapse = "|")
+            } else {
+                ""
+            }
             finish_session_source_restore("orthologous")
-            lastObservedOrthoSourceKey(orthologous_search_source_key(mode = ortho_mode))
+            lastObservedOrthoSourceKey(paste(ortho_mode, ortho_key_detail, sep = "::"))
         }
         invisible(NULL)
     }, ignoreInit = TRUE, ignoreNULL = TRUE)
@@ -18051,13 +17829,13 @@
             app_perf_mark(prep_perf, "skip: not upload mode", "ORG_UPLOAD_ORTHO")
             return(invisible(NULL))
         }
+        req(input$files)
         file_paths <- as.character(input$files$datapath)
         file_names <- as.character(input$files$name)
         handle_ortho_source_change(
-            orthologous_search_source_key(),
+            paste("upload", paste(file_paths, collapse = "|"), sep = "::"),
             reason = "loading uploaded organism files"
         )
-        req(input$files)
         set_popup_loading(
             TRUE,
             context = "Cross-Species Gene Search",
@@ -18164,14 +17942,12 @@
         }
 
         app_perf_mark(prep_perf, "done", "ORG_UPLOAD_ORTHO")
-    }, ignoreNULL = FALSE)
+    })
 
     observeEvent(input$genome_fasta_ortho, {
         if (!(as.character(input$ortho_data_mode %||% "") %in% c("upload", "mixed"))) {
             return(invisible(NULL))
         }
-        handle_ortho_source_change(orthologous_search_source_key(),
-            reason = "loading uploaded genome files")
         refresh_ortho_upload_source_label()
         up <- get_ortho_upload_vectors()
         genome_paths <- as.character(up$genome_paths %||% character(0))
@@ -18188,7 +17964,7 @@
             warm_genome_cache(genome_paths[k], status_rv = NULL, context_label = genome_names[k])
         }
         app_perf_mark(warm_perf, "genome cache warmed", "ORG_UPLOAD_ORTHO")
-    }, ignoreNULL = FALSE)
+    })
 
     # Confirm organism name (Orthologous upload)
     observeEvent(input$ortho_confirm_organism_btn, {
@@ -18380,27 +18156,27 @@
             })
 
             # Generar Visualización Homólogos
-            homo_search_obs <- observeEvent(list(input[[paste0("generate", i)]], input$cgv_homo_search_dispatch), {
-                request_id <- take_search_event("homologous", input[[paste0("generate", i)]], input$cgv_homo_search_dispatch)
-                if (is.null(request_id)) return(invisible(NULL))
-                request_retained <- FALSE
-                on.exit(if (!request_retained) finalize_search_request("homologous", request_id), add = TRUE)
-                payload <- search_event_payload("homologous", request_id, isolate(input[[paste0("filter", i)]]) %||% "")
-                if (is.null(payload)) return(invisible(NULL))
-                gate_gene <- trimws(as.character(payload$gene %||% ""))
-                gate_origin <- as.character(payload$origin %||% "local")
-                if (!isTRUE(check_search_preparation_gate("homologous", gene = gate_gene, origin = gate_origin, request_id = request_id))) {
-                    request_retained <- TRUE
+            homo_search_obs <- observeEvent(input[[paste0("generate", i)]], {
+                gate_gene <- trimws(as.character(pendingHomoSearchGene() %||% isolate(input[[paste0("filter", i)]]) %||% ""))
+                gate_origin <- as.character(pendingHomoSearchOrigin() %||% "local")
+                if (!isTRUE(check_search_preparation_gate("homologous", gene = gate_gene, origin = gate_origin))) {
                     pendingHomoSearchGene(NULL)
                     pendingHomoSearchOrigin("local")
                     return(invisible(NULL))
                 }
                 pendingHomoSearchOrigin("local")
                 perf_run <- app_perf_new_run("HOMO_SEARCH")
-                pending_gene <- gate_gene
+                # Guard: only reset if value differs to avoid premature renderUI invalidation
+                if (!identical(as.integer(homoVisibleCount()), as.integer(homoInitialVisibleCount))) {
+                    homoVisibleCount(homoInitialVisibleCount)
+                }
+                set_popup_loading(TRUE, context = "Multi-Gene Search", text = "Preparing request...")
+                on.exit(set_popup_loading(FALSE, context = "Multi-Gene Search"), add = TRUE)
+                on.exit(finalize_search_cleanup("homologous"), add = TRUE)
+                pending_gene <- trimws(pendingHomoSearchGene() %||% "")
                 pendingHomoSearchGene(NULL)
                 filter_text <- if (nzchar(pending_gene)) {
-                    pending_gene
+                    unname(pending_gene)
                 } else {
                     trimws(as.character(isolate(input[[paste0("filter", i)]] %||% "")))
                 }
@@ -18410,6 +18186,8 @@
                     emit_popup_status("Multi-Gene Search", final_msg, tone = "warning", clear = TRUE)
                     return(invisible(NULL))
                 }
+                display_query <- if (nzchar(pending_gene)) search_term_for_display(pending_gene) else filter_text
+                force_external_alias_lookup <- consume_external_alias_search_for_gene("homologous", filter_text)
                 # Organism-lock: if results exist and user changed organism, ask confirmation
                 # (skip in batch mode, which intentionally chains multiple calls)
                 # Detects changes between: preloaded organisms, upload↔preloaded, or different uploads
@@ -18431,8 +18209,7 @@
                         }
                     }
                     if (isTRUE(organism_changed)) {
-                        pendingHomoOrganismChange(list(gene = filter_text, request_id = request_id, origin = gate_origin))
-                        request_retained <- TRUE
+                        pendingHomoOrganismChange(if (nzchar(pending_gene)) pending_gene else filter_text)
                         set_popup_loading(FALSE, context = "Multi-Gene Search")
                         close_popup_status(clear = TRUE)
                         showModal(build_app_confirmation_modal(
@@ -18445,7 +18222,6 @@
                                     class = "app-confirmation-modal-text",
                                     "You already have results loaded from a different organism."
                                 ),
-                                tags$span(style = "display:none", `data-cgv-search-mode` = "homologous", `data-cgv-search-request` = request_id),
                                 tags$p(
                                     class = "app-confirmation-modal-text",
                                     "Generating results for a different organism in the same view may lead to an ambiguous interpretation."
@@ -18470,7 +18246,7 @@
                 search_gate <- begin_search_run(
                     "homologous",
                     fingerprint = paste("gene", tolower(filter_text), sep = "::"),
-                    request_id = request_id, duplicate_window_sec = duplicate_window
+                    duplicate_window_sec = duplicate_window
                 )
                 if (!isTRUE(search_gate$ok)) {
                     busy_msg <- if (identical(as.character(search_gate$reason %||% ""), "duplicate")) {
@@ -18482,25 +18258,9 @@
                     emit_popup_status("Multi-Gene Search", busy_msg, tone = "info", clear = TRUE)
                     return(invisible(NULL))
                 }
-                operation_id <- search_gate$id
-                operation_batch_id <- searchBatchOwner$generation
-                operation_outcome <- "failed"
-                on.exit({
-                    if (owns_search_run("homologous", operation_id)) {
-                        tryCatch({
-                            set_popup_loading(FALSE, context = "Multi-Gene Search")
-                            finalize_search_cleanup("homologous", operation_id, operation_batch_id)
-                        }, finally = release_search_admission("homologous", operation_id, operation_outcome))
-                    }
-                }, add = TRUE)
-                operation_batch_id <- bind_search_batch_owner("homologous", operation_id, gate_origin)
                 start_plot_timing_tracker(homoPlotTimingTracker, perf_run, context = "HOMO_TIMING")
                 app_perf_mark(perf_run, "click generate", "HOMO")
-                if (!identical(as.integer(homoVisibleCount()), as.integer(homoInitialVisibleCount))) {
-                    homoVisibleCount(homoInitialVisibleCount)
-                }
-                set_popup_loading(TRUE, context = "Multi-Gene Search", text = "Preparing request...")
-                force_external_alias_lookup <- identical(gate_origin, "external_alias")
+                on.exit(finish_search_run("homologous"), add = TRUE)
                 cancel_autocomplete_background("filter1")
                 # Confirm organism: register whichever organism/mode is now active
                 lastConfirmedHomoDataMode(as.character(isolate(input$homo_data_mode) %||% ""))
@@ -18672,8 +18432,6 @@
                     perf_context = "HOMO_LOOKUP",
                     allow_partial_suggestions = !isTRUE(force_external_alias_lookup)
                 )
-                if (!owns_search_run("homologous", operation_id)) return(invisible(NULL))
-                operation_outcome <- "completed"
                 data_n <- if (is.null(lookup$data)) 0L else nrow(lookup$data)
                 app_perf_mark(perf_run, sprintf("lookup done rows=%d", as.integer(data_n)), "HOMO")
                 app_perf_mark_ms(perf_run, "lookup_total_ms", app_perf_elapsed_ms(lookup_total_t0_h), "HOMO")
@@ -18746,19 +18504,8 @@
                     {
                         matched_annotation_name <- normalize_display_id(lookup$matched_gene_name %||% lookup$best_alias_used %||% lookup$display_gene_name %||% filter_text)
                         if (!nzchar(matched_annotation_name)) matched_annotation_name <- as.character(filter_text)
-                        query_label <- normalize_display_id(filter_text)
-                        alias_used_label <- normalize_display_id(lookup$best_alias_used %||% "")
-                        representative_name <- if (nzchar(alias_used_label) &&
-                            nzchar(query_label) &&
-                            nzchar(matched_annotation_name) &&
-                            !identical(tolower(query_label), tolower(matched_annotation_name))) {
-                            paste0(query_label, " -> ", matched_annotation_name)
-                        } else {
-                            normalize_display_id(lookup$display_gene_name %||% matched_annotation_name)
-                        }
-                        if (!nzchar(representative_name)) representative_name <- matched_annotation_name
                         signature_gene_key <- normalize_display_id(lookup$matched_gene_id %||% matched_annotation_name)
-                        if (!nzchar(signature_gene_key)) signature_gene_key <- representative_name
+                        if (!nzchar(signature_gene_key)) signature_gene_key <- matched_annotation_name
 
                         split_t0 <- app_perf_now()
                         shared_split_h <- shared_gene_split(
@@ -18813,8 +18560,11 @@
                             organism_id = as.character(det$species_id %||% if (!is.null(entry) && nrow(entry) > 0L) entry$species_id[1] else ""),
                             organism_name = as.character(homo_org_name %||% det$organism %||% ""),
                             taxid = as.character(det$taxid %||% ""),
-                            display_name = representative_name
+                            display_name = matched_annotation_name
                         )
+                        representative_name <- normalize_display_id(format_resolved_gene_label(
+                            lookup, display_query, lookup_query = filter_text, local_alias_terms = local_alias_terms_h
+                        ))
                         app_perf_mark_ms(perf_run, "collect_local_alias_terms_ms", app_perf_elapsed_ms(local_alias_t0_h), "HOMO")
 
                         batch_scale_t0_h <- app_perf_now()
@@ -18993,8 +18743,8 @@
                             local_genomePaths[[id_chr]] <- genome_path
                             local_organismInfo[[id_chr]] <- organism_info_entry_h
                             local_plotGeneMeta[[id_chr]] <- list(
-                                query_gene = as.character(filter_text %||% ""),
-                                query_gene_input = as.character(filter_text %||% ""),
+                                query_gene = display_query,
+                                query_gene_input = display_query,
                                 matched_gene_name = as.character(lookup$matched_gene_name %||% ""),
                                 display_gene_name = as.character(representative_name %||% ""),
                                 matched_gene_id = as.character(lookup$matched_gene_id %||% ""),
@@ -19129,7 +18879,6 @@
 
                 final_msg <- as.character(result$message %||% "Visualization finished.")
                 final_tone <- as.character(result$tone %||% classify_popup_tone(final_msg))
-                if (identical(final_tone, "error")) operation_outcome <- "failed"
                 if (identical(final_tone, "success")) {
                     record_homo_batch_result(filter_text, status = "plotted")
                 } else if (grepl("already plotted|already plotted in|is already plotted", final_msg, ignore.case = TRUE, perl = TRUE)) {
@@ -19152,22 +18901,38 @@
     })
 
     # Búsqueda Ortólogos (estable, sin exportar globals pesados a workers)
-		    ortho_search_obs <- observeEvent(list(input$search_gene, input$cgv_ortho_search_dispatch), {
-                request_id <- take_search_event("orthologous", input$search_gene, input$cgv_ortho_search_dispatch)
-                if (is.null(request_id)) return(invisible(NULL))
-                request_retained <- FALSE
-                on.exit(if (!request_retained) finalize_search_request("orthologous", request_id), add = TRUE)
-                payload <- search_event_payload("orthologous", request_id, isolate(input$gene_name) %||% "")
-                if (is.null(payload)) return(invisible(NULL))
-                gate_gene <- trimws(as.character(payload$gene %||% ""))
-                gate_origin <- as.character(payload$origin %||% "local")
-                if (!isTRUE(check_search_preparation_gate("orthologous", gene = gate_gene, origin = gate_origin, request_id = request_id))) {
-                    request_retained <- TRUE
+		    ortho_search_obs <- observeEvent(input$search_gene, {
+                gate_gene <- trimws(as.character(pendingOrthoSearchGene() %||% isolate(input$gene_name) %||% ""))
+                gate_origin <- as.character(pendingOrthoSearchOrigin() %||% "local")
+                if (!isTRUE(check_search_preparation_gate("orthologous", gene = gate_gene, origin = gate_origin))) {
                     pendingOrthoSearchGene(NULL)
                     pendingOrthoSearchOrigin("local")
                     return(invisible(NULL))
                 }
                 pendingOrthoSearchOrigin("local")
+		        ortho_timing_search_start <<- Sys.time()
+		        message(sprintf("[ORTHO_TIMING] === SEARCH START at %s ===", format(ortho_timing_search_start, "%H:%M:%OS3")))
+		        perf_run <- app_perf_new_run("ORTHO_SEARCH")
+		        orthology_verification_required <- isTRUE(cross_species_requires_verified_orthology())
+		        app_perf_mark(
+		            perf_run,
+		            sprintf("orthology policy=%s", if (orthology_verification_required) "verified_compara" else "local_matches"),
+		            "ORTHO"
+		        )
+		        orthoExternalRescueState$id <- paste0("cancel_", as.integer(Sys.time()), "_", sample.int(1000000L, 1))
+	        reset_ortho_organism_lookup_status()
+	        ortho_async_search <- FALSE
+	        cancel_ortho_auto_render_queue()
+	        # Guard: only reset if value differs to avoid premature renderUI invalidation
+        if (!identical(as.integer(orthoVisibleCount()), as.integer(orthoInitialVisibleCount))) {
+            orthoVisibleCount(orthoInitialVisibleCount)
+        }
+        set_popup_loading(TRUE, context = "Cross-Species Gene Search", text = "Preparing request...")
+        on.exit(if (!isTRUE(ortho_async_search)) set_popup_loading(FALSE, context = "Cross-Species Gene Search"), add = TRUE)
+        on.exit(if (!isTRUE(ortho_async_search)) finalize_search_cleanup("orthologous"), add = TRUE)
+
+        searchStatusOrthologous("Preparing request...")
+
         source_mode <- input$ortho_data_mode %||% "upload"
         files <- character(0)
         file_names <- character(0)
@@ -19349,7 +19114,7 @@
             return(invisible(NULL))
         }
 
-        pending_gene <- gate_gene
+        pending_gene <- trimws(as.character(pendingOrthoSearchGene() %||% ""))
         pendingOrthoSearchGene(NULL)
         gene_name <- if (nzchar(pending_gene)) pending_gene else trimws(as.character(input$gene_name %||% ""))
         if (!nzchar(gene_name)) {
@@ -19358,7 +19123,7 @@
             emit_popup_status("Cross-Species Gene Search", final_msg, tone = "warning", clear = TRUE)
             return(invisible(NULL))
         }
-        force_external_alias_lookup <- identical(gate_origin, "external_alias")
+        force_external_alias_lookup <- consume_external_alias_search_for_gene("orthologous", gene_name)
         if (!isTRUE(force_external_alias_lookup) &&
             !identical(gate_origin, "suggestion") &&
             is_low_specific_gene_family_query(gene_name)) {
@@ -19426,9 +19191,7 @@
             !isTRUE(is_batch_ortho_check) &&
             nzchar(last_gene) &&
             !identical(tolower(trimws(gene_name)), tolower(trimws(last_gene)))) {
-            pendingOrthoGeneChange(list(gene = gene_name, request_id = request_id, origin = gate_origin,
-                reference_anchor = payload$reference_anchor))
-            request_retained <- TRUE
+            pendingOrthoGeneChange(gene_name)
             set_popup_loading(FALSE, context = "Cross-Species Gene Search")
             close_popup_status(clear = TRUE)
             showModal(build_app_confirmation_modal(
@@ -19437,7 +19200,6 @@
                 tone = "warning",
                 title_icon = "dna",
                 body = tagList(
-                    tags$span(style = "display:none", `data-cgv-search-mode` = "orthologous", `data-cgv-search-request` = request_id),
                     tags$p(
                         class = "app-confirmation-modal-text",
                         "You currently have cross-species comparison results for gene ",
@@ -19464,6 +19226,7 @@
             return(invisible(NULL))
         }
         # Register the gene being searched now
+        lastOrthoSearchedGene(gene_name)
         is_batch_ortho <- identical(
             tolower(trimws(as.character(batchSearchMode() %||% ""))),
             "orthologous"
@@ -19472,7 +19235,7 @@
         search_gate <- begin_search_run(
             "orthologous",
             fingerprint = paste("gene", tolower(gene_name), sep = "::"),
-            request_id = request_id, duplicate_window_sec = duplicate_window
+            duplicate_window_sec = duplicate_window
         )
         if (!isTRUE(search_gate$ok)) {
             busy_msg <- if (identical(as.character(search_gate$reason %||% ""), "duplicate")) {
@@ -19484,30 +19247,9 @@
             emit_popup_status("Cross-Species Gene Search", busy_msg, tone = "info", clear = TRUE)
             return(invisible(NULL))
         }
-        operation_id <- search_gate$id
-        operation_batch_id <- searchBatchOwner$generation
-        operation_outcome <- "failed"
-        ortho_async_search <- FALSE
-        on.exit({
-            if (!isTRUE(ortho_async_search) && owns_search_run("orthologous", operation_id)) {
-                tryCatch({
-                    set_popup_loading(FALSE, context = "Cross-Species Gene Search")
-                    finalize_search_cleanup("orthologous", operation_id, operation_batch_id)
-                }, finally = release_search_admission("orthologous", operation_id, operation_outcome))
-            }
-        }, add = TRUE)
-        operation_batch_id <- bind_search_batch_owner("orthologous", operation_id, gate_origin)
-        lastOrthoSearchedGene(gene_name)
-        force_external_alias_lookup <- identical(gate_origin, "external_alias")
-        ortho_timing_search_start <<- Sys.time()
-        perf_run <- app_perf_new_run("ORTHO_SEARCH")
         start_plot_timing_tracker(orthoPlotTimingTracker, perf_run, context = "ORTHO_TIMING")
         reset_ortho_first_paint_gate(perf_run)
         app_perf_mark(perf_run, "click search", "ORTHO")
-        orthology_verification_required <- isTRUE(cross_species_requires_verified_orthology())
-        app_perf_mark(perf_run, sprintf("orthology policy=%s", if (orthology_verification_required) "verified_compara" else "local_matches"), "ORTHO")
-        orthoExternalRescueState$id <- operation_id
-        reset_ortho_organism_lookup_status()
         lookup_status_rows <- data.frame(
             key = paste0("file:", seq_along(files)),
             name = vapply(seq_along(files), function(j) {
@@ -19532,10 +19274,7 @@
             stringsAsFactors = FALSE
         )
         set_ortho_organism_lookup_status(rows = lookup_status_rows)
-        cancel_ortho_auto_render_queue()
-        if (!identical(as.integer(orthoVisibleCount()), as.integer(orthoInitialVisibleCount))) orthoVisibleCount(orthoInitialVisibleCount)
-        set_popup_loading(TRUE, context = "Cross-Species Gene Search", text = "Preparing request...")
-        searchStatusOrthologous("Preparing request...")
+        on.exit(if (!isTRUE(ortho_async_search)) finish_search_run("orthologous"), add = TRUE)
         cancel_autocomplete_background("gene_name")
 
         target_preview <- summarize_label_list(
@@ -19802,7 +19541,6 @@
         }
 
         process_orthologous_lookup_results <- function(results, phase_label = "local_lookup", report_not_found = TRUE) {
-            if (!owns_search_run("orthologous", operation_id)) return(invisible(NULL))
         phase_added_ids <- character(0L)
         phase_tx_lengths <- numeric(0)
         # Hold each successful split only until its blocks are transferred to
@@ -19921,17 +19659,7 @@
                 isolate({
                     matched_annotation_name <- normalize_display_id(lookup$matched_gene_name %||% lookup$best_alias_used %||% lookup$display_gene_name %||% gene_name)
                     if (!nzchar(matched_annotation_name)) matched_annotation_name <- as.character(gene_name)
-                    query_label <- normalize_display_id(gene_name)
-                    alias_used_label <- normalize_display_id(lookup$best_alias_used %||% "")
-                    representative_name <- if (nzchar(alias_used_label) &&
-                        nzchar(query_label) &&
-                        nzchar(matched_annotation_name) &&
-                        !identical(tolower(query_label), tolower(matched_annotation_name))) {
-                        paste0(query_label, " -> ", matched_annotation_name)
-                    } else {
-                        normalize_display_id(lookup$display_gene_name %||% matched_annotation_name)
-                    }
-                    if (!nzchar(representative_name)) representative_name <- matched_annotation_name
+                    representative_name <- normalize_display_id(format_resolved_gene_label(lookup, gene_name))
                     signature_gene_key <- normalize_display_id(lookup$matched_gene_id %||% matched_annotation_name)
                     if (!nzchar(signature_gene_key)) signature_gene_key <- representative_name
                     split_t0 <- app_perf_now()
@@ -20283,8 +20011,6 @@
         }
 
         finish_orthologous_local_phase <- function(lookup_results, lookup_stage_t0, already_processed = FALSE) {
-            if (!owns_search_run("orthologous", operation_id)) return(invisible(NULL))
-            operation_outcome <<- "completed"
             ambiguous_positions <- which(vapply(lookup_results, function(res) {
                 identical(
                     as.character((((res %||% list())$lookup %||% list())$lookup_stage %||% "")),
@@ -20504,7 +20230,6 @@
             if (isTRUE(rescue_needed)) {
             rescue_request_id <- paste0("ortho_rescue_", as.integer(Sys.time()), "_", sample.int(1000000L, 1))
             orthoExternalRescueState$id <- rescue_request_id
-            settle_rescue <- start_search_child("orthologous", operation_id)
             rescue_t0 <- app_perf_now()
             local_plotted_at_rescue_start <- plotted_count
             append_status(
@@ -20520,10 +20245,7 @@
                     ifelse(length(rescue_jobs) == 1L, "", "s")
                 )
             )
-            launch_external_rescue <- session_guard(function() {
-                if (!owns_search_run("orthologous", operation_id)) return(invisible(NULL))
-                submitted <- FALSE
-                on.exit(if (!submitted) settle_rescue("failed"), add = TRUE)
+            launch_external_rescue <- function() {
                 if (!identical(orthoExternalRescueState$id, rescue_request_id)) {
                     app_perf_mark(perf_run, "external alias rescue launch skipped: stale request", "ORTHO_LOOKUP")
                     return(invisible(NULL))
@@ -20614,7 +20336,7 @@
                             }
                         }
                     })
-                    session$onFlushed(search_operation_guard("orthologous", operation_id, function() {
+                    session$onFlushed(function() {
                         isolate({
                             rescue_initial_ids <- Filter(function(pid) {
                                 meta <- tryCatch(plotGeneMetaOrthologous()[[as.character(pid)]], error = function(e) NULL)
@@ -20636,18 +20358,12 @@
                             "try{var ids=%s; for(var i=0;i<ids.length;i++){var card=document.getElementById('ortho-card-'+ids[i]); if(window.Shiny&&Shiny.bindAll&&card){Shiny.bindAll(card);}} if(window.scheduleGgiraphNudge){window.scheduleGgiraphNudge(120); window.scheduleGgiraphNudge(520); window.scheduleGgiraphNudge(1100);} window.dispatchEvent(new Event('resize')); if(window.jQuery){window.jQuery(document).trigger('shiny:value');}}catch(e){}",
                             ids_js
                         ))
-                    }, terminal = TRUE), once = TRUE)
+                    }, once = TRUE)
                     invisible(NULL)
                 }
                 rescue_promises <- lapply(seq_along(rescue_chunks), function(chunk_idx) {
                     chunk_jobs <- rescue_chunks[[chunk_idx]]
-                    # promise_all rejects on the first error. Keep each sibling
-                    # owned until it settles so a failed chunk cannot discard
-                    # another chunk's valid scientific results.
-                    settle_chunk <- start_search_child("orthologous", operation_id)
-                    chunk_submitted <- FALSE
-                    on.exit(if (!chunk_submitted) settle_chunk("failed"), add = TRUE)
-                    chunk_promise <- search_future_promise("orthologous", operation_id, {
+                    promises::future_promise({
                     worker_env <- globalenv()
                     libs_key <- ".cgv_lookup_worker_libs_loaded_v1"
                     if (!isTRUE(get0(libs_key, envir = worker_env, inherits = FALSE, ifnotfound = FALSE))) {
@@ -20669,7 +20385,7 @@
                         assign(libs_key, TRUE, envir = worker_env)
                     }
                         lapply(chunk_jobs, run_orthologous_lookup_job_pure)
-                    }) %...>% (search_operation_guard("orthologous", operation_id, function(chunk_results) {
+                    }) %...>% (session_guard(function(chunk_results) {
                         if (!identical(orthoExternalRescueState$id, rescue_request_id)) {
                             app_perf_mark(perf_run, sprintf("external alias rescue chunk ignored: stale chunk=%d", as.integer(chunk_idx)), "ORTHO_LOOKUP")
                             return(chunk_results)
@@ -20705,14 +20421,9 @@
                             "ORTHO_LOOKUP"
                         )
                         chunk_results
-                    }, cleanup = function() settle_chunk())) %...!% (function(err) {
-                        settle_chunk("failed")
-                        stop(err)
-                    })
-                    chunk_submitted <- TRUE
-                    chunk_promise
+                    }))
                 })
-                promises::promise_all(.list = rescue_promises) %...>% (search_operation_guard("orthologous", operation_id, function(rescue_results_chunks) {
+                promises::promise_all(.list = rescue_promises) %...>% (session_guard(function(rescue_results_chunks) {
                     if (!identical(orthoExternalRescueState$id, rescue_request_id)) {
                         app_perf_mark(perf_run, "external alias rescue ignored: stale request", "ORTHO_LOOKUP")
                         return(NULL)
@@ -20754,9 +20465,8 @@
                         sprintf("external alias rescue background complete added=%d", as.integer(rescue_added)),
                         "ORTHO_LOOKUP"
                     )
-                    settle_rescue()
                     NULL
-                })) %...!% (search_operation_guard("orthologous", operation_id, function(err) {
+                })) %...!% (session_guard(function(err) {
                     if (identical(orthoExternalRescueState$id, rescue_request_id)) {
                         rescue_err <- trimws(as.character(conditionMessage(err) %||% "Unknown error"))
                         rescue_err <- gsub("[\r\n]+", " ", rescue_err)
@@ -20769,17 +20479,15 @@
                         rescue_msg <- sprintf("External alias rescue failed for gene '%s': %s", gene_name, rescue_err)
                         append_status(searchStatusOrthologous, rescue_msg)
                         emit_popup_status("Cross-Species Gene Search", rescue_msg, tone = "warning", clear = TRUE)
-                        settle_rescue("failed")
                     }
                     NULL
                 }))
-                submitted <- TRUE
                 invisible(NULL)
-            })
+            }
             if (requireNamespace("later", quietly = TRUE)) {
-                session$onFlushed(session_guard(function() {
-                    if (owns_search_run("orthologous", operation_id)) session_later(launch_external_rescue, delay = 0.05)
-                }), once = TRUE)
+                session$onFlushed(function() {
+                    session_later(launch_external_rescue, delay = 0.05)
+                }, once = TRUE)
                 app_perf_mark(perf_run, "external alias rescue launch queued after local UI flush", "ORTHO_LOOKUP")
             } else {
                 session$onFlushed(launch_external_rescue, once = TRUE)
@@ -20878,7 +20586,6 @@
             }
         }
 
-        operation_outcome <<- if (identical(final_tone, "error")) "failed" else "completed"
         searchStatusOrthologous(final_msg)
         emit_popup_status("Cross-Species Gene Search", final_msg, tone = final_tone, clear = TRUE)
         app_perf_mark(perf_run, sprintf("finish tone=%s", final_tone), "ORTHO")
@@ -20897,7 +20604,8 @@
             job$allow_partial_suggestions <- FALSE
             job
         })
-        reference_anchor <- payload$reference_anchor %||% NULL
+        reference_anchor <- pendingOrthoReferenceAnchor()
+        pendingOrthoReferenceAnchor(NULL)
         anchor_resolution <- apply_cross_species_reference_anchor(local_lookup_jobs, reference_anchor)
         local_lookup_jobs <- anchor_resolution$jobs
         if (isTRUE(anchor_resolution$applied)) {
@@ -20938,6 +20646,7 @@
                 !raw %in% c("", "0", "false", "no", "off")
         }
         if (isTRUE(local_progressive_enabled)) {
+            ortho_async_search <- TRUE
             local_request_id <- paste0("ortho_local_", as.integer(Sys.time()), "_", sample.int(1000000L, 1))
             orthoExternalRescueState$id <- local_request_id
             worker_count <- tryCatch(as.integer(future::nbrOfWorkers()), error = function(e) 1L)
@@ -20961,7 +20670,7 @@
             progressive_results <- vector("list", length(local_lookup_jobs))
             promise_map <- lapply(seq_along(local_lookup_jobs), function(job_idx) {
                 job <- local_lookup_jobs[[job_idx]]
-                search_future_promise("orthologous", operation_id, {
+                promises::future_promise({
                     worker_env <- globalenv()
                     libs_key <- ".cgv_lookup_worker_libs_loaded_v1"
                     if (!isTRUE(get0(libs_key, envir = worker_env, inherits = FALSE, ifnotfound = FALSE))) {
@@ -20983,7 +20692,7 @@
                         assign(libs_key, TRUE, envir = worker_env)
                     }
                     run_orthologous_lookup_job_pure(job)
-                }, seed = FALSE) %...>% (search_operation_guard("orthologous", operation_id, function(res) {
+                }, seed = FALSE) %...>% (session_guard(function(res) {
                     if (!identical(orthoExternalRescueState$id, local_request_id)) {
                         app_perf_mark(perf_run, sprintf("progressive local result ignored: stale job=%d", as.integer(job_idx)), "ORTHO_LOOKUP")
                         return(res)
@@ -20993,12 +20702,11 @@
                     res
                 }))
             })
-            promises::promise_all(.list = promise_map) %...>% (search_operation_guard("orthologous", operation_id, function(all_results) {
+            promises::promise_all(.list = promise_map) %...>% (session_guard(function(all_results) {
                 if (!identical(orthoExternalRescueState$id, local_request_id)) {
                     app_perf_mark(perf_run, "progressive local completion ignored: stale request", "ORTHO_LOOKUP")
                     return(NULL)
                 }
-                on.exit(release_search_admission("orthologous", operation_id, operation_outcome), add = TRUE)
                 final_results <- progressive_results
                 for (idx in seq_along(final_results)) {
                     if (is.null(final_results[[idx]])) {
@@ -21016,10 +20724,10 @@
                 }
                 finish_orthologous_local_phase(final_results, lookup_stage_t0, already_processed = FALSE)
                 set_popup_loading(FALSE, context = "Cross-Species Gene Search")
-                finalize_search_cleanup("orthologous", operation_id, operation_batch_id)
+                finalize_search_cleanup("orthologous")
+                finish_search_run("orthologous")
                 NULL
-            })) %...!% (search_operation_guard("orthologous", operation_id, function(err) {
-                on.exit(release_search_admission("orthologous", operation_id, "failed"), add = TRUE)
+            })) %...!% (session_guard(function(err) {
                 if (identical(orthoExternalRescueState$id, local_request_id)) {
                     local_err <- trimws(as.character(conditionMessage(err) %||% "Unknown error"))
                     local_err <- gsub("[\r\n]+", " ", local_err)
@@ -21029,11 +20737,11 @@
                     searchStatusOrthologous(msg)
                     emit_popup_status("Cross-Species Gene Search", msg, tone = "error", clear = TRUE)
                     set_popup_loading(FALSE, context = "Cross-Species Gene Search")
-                    finalize_search_cleanup("orthologous", operation_id, operation_batch_id)
+                    finalize_search_cleanup("orthologous")
+                    finish_search_run("orthologous")
                 }
                 NULL
             }))
-            ortho_async_search <- TRUE
             return(invisible(NULL))
         }
 
@@ -21063,7 +20771,7 @@
     orthoSearchObserverRef(ortho_search_obs)
 
     # ── Smart Database Links Builder ──────────────────────────────────────────────
-    build_db_links_ui <- function(plot_data, gene_label, org_name, kingdom = "", plot_id = "", plot_context = "", chromosome = "", annotation_path = "", prefix_ui = NULL) {
+    build_db_links_ui <- function(plot_data, gene_label, org_name, kingdom = "", plot_id = "", plot_context = "", chromosome = "", annotation_path = "", prefix_ui = NULL, gene_meta = NULL) {
         # --- Helper: clean organism name for external DB searches ---
         # Ensembl/UniProt don't recognise "ssp." / "subsp." qualifiers
         clean_org <- function(nm) {
@@ -21086,6 +20794,7 @@
         ncbi_gene_id <- NULL
         gff_gene_symbol <- NULL
         gff_gene_synonyms <- character(0)
+        gff_gene_attributes <- ""
         protein_product <- NULL
 
         if (!is.null(plot_data) && nrow(plot_data) > 0) {
@@ -21102,6 +20811,7 @@
             # 2) Extract the gene= symbol from the gene row (the canonical symbol in the annotation)
             gene_row_idx <- which(tolower(trimws(as.character(plot_data$V3))) == "gene")
             if (length(gene_row_idx) > 0) {
+                gff_gene_attributes <- attrs[gene_row_idx[1]]
                 gene_attr_dec <- attrs_decoded[gene_row_idx[1]]
                 sym_match <- stringr::str_match(gene_attr_dec, "(?:^|;)gene=([^;]+)")
                 if (!is.na(sym_match[1, 2])) {
@@ -21149,33 +20859,8 @@
             )
         }
 
-        # --- Build Ensembl URL (kingdom-aware) ---
         kingdom_lc <- tolower(trimws(as.character(kingdom %||% "")))
-        ensembl_base <- if (kingdom_lc %in% c("plantae", "plants")) {
-            "https://plants.ensembl.org"
-        } else if (kingdom_lc %in% c("fungi")) {
-            "https://fungi.ensembl.org"
-        } else if (kingdom_lc %in% c("protista", "protists")) {
-            "https://protists.ensembl.org"
-        } else if (kingdom_lc %in% c("metazoa")) {
-            "https://metazoa.ensembl.org"
-        } else if (kingdom_lc %in% c("bacteria", "prokaryota")) {
-            "https://bacteria.ensembl.org"
-        } else {
-            "https://www.ensembl.org"
-        }
-        # Ensembl works best with the NCBI GeneID (precise cross-reference) + organism name
-        if (!is.null(ncbi_gene_id) && nzchar(ncbi_gene_id)) {
-            ensembl_query <- if (nzchar(org_clean)) paste0(ncbi_gene_id, " ", org_clean) else ncbi_gene_id
-        } else {
-            # Fallback: use a clean synonym (no semicolons) or cleaned gene name
-            ensembl_gene <- if (length(gff_gene_synonyms) > 0) gff_gene_synonyms[1] else search_gene
-            ensembl_query <- if (nzchar(org_clean)) paste0(ensembl_gene, " ", org_clean) else ensembl_gene
-        }
-        ensembl_url <- sprintf(
-            "%s/Multi/Search/Results?q=%s", ensembl_base,
-            utils::URLencode(ensembl_query, reserved = TRUE)
-        )
+        ensembl_link <- build_ensembl_gene_link(search_gene, org_name, kingdom_lc, gff_gene_attributes, gene_meta)
 
         # UniProt query: use gene symbol/synonym + protein product + organism
         # Prefer synonyms without semicolons for gene name search
@@ -21263,8 +20948,9 @@
                 title = if (!is.null(ncbi_gene_id)) paste0("NCBI GeneID: ", ncbi_gene_id) else "Search in NCBI Gene", "NCBI"
             ),
             tags$a(
-                href = ensembl_url, target = "_blank", class = "db-link-badge db-link-ensembl",
-                title = paste0("Search in ", ensembl_label), ensembl_label
+                href = ensembl_link$url, target = "_blank", class = "db-link-badge db-link-ensembl",
+                title = if (ensembl_link$direct) paste0("View gene in ", ensembl_label) else paste0("Search in the ", ensembl_label, " archive"),
+                ensembl_label
             ),
             tags$a(
                 href = uniprot_url, target = "_blank", class = "db-link-badge db-link-uniprot",
@@ -21480,6 +21166,7 @@
                 class = "btn btn-download sequence-download-button dropdown-toggle",
                 style = btn_style,
                 `data-bs-toggle` = "dropdown",
+                `data-bs-popper-config` = '{"strategy":"fixed"}',
                 `aria-haspopup` = "true",
                 `aria-expanded` = "false",
                 if (isTRUE(compact)) "FASTA" else "Download FASTA",
@@ -21536,7 +21223,7 @@
             kingdom = org_kingdom, plot_id = id_chr,
             plot_context = "homologous", chromosome = chr_title,
             annotation_path = ann_path,
-            prefix_ui = NULL
+            gene_meta = gene_meta_card
         )
         total_tx_card     <- as.integer(gene_meta_card$total_transcripts %||% 1L)
         if (!is.finite(total_tx_card) || total_tx_card < 1L) total_tx_card <- 1L
@@ -21546,13 +21233,12 @@
 
         # ── Shared helper: compact transcript card header ───────────────────────
         make_tx_header_homo <- function(badge_ui, bg_col = "#E7E7E8", fg_col = "black") {
-            div(
-                class = "card-header",
-                style = sprintf("background-color:%s; color:%s; padding:7px 15px;", bg_col, fg_col),
+            build_plot_card_header(
+                bg_col = bg_col, fg_col = fg_col, padding_css = "7px 15px",
                 div(
-                    style = "display:flex; align-items:center; justify-content:space-between; width:100%; gap:10px;",
+                    class = "plot-card-header-row",
                     div(
-                        style = "display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:nowrap; overflow:hidden;",
+                        class = "plot-card-identity plot-card-identity-compact",
                         tags$img(src = org_icon, alt = "",
                             style = "width:13px; height:13px; border-radius:50%; object-fit:contain; flex:0 0 13px; background:#f0f4f3;"),
                         span(style = "font-style:italic; font-weight:600; font-size:10.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
@@ -21567,7 +21253,7 @@
                         badge_ui
                     ),
                     div(
-                        style = "display:flex; align-items:center; gap:8px; flex:0 0 auto;",
+                        class = "plot-card-actions",
                         tags$button(class = "btn btn-sm btn-export-svg", title = "Export plot as SVG",
                             style = "padding:2px 8px; font-size:11px;",
                             onclick = sprintf("exportSVG('plot_homo_%s-plot', '%s_transcript.svg')", id_chr, gsub("[^A-Za-z0-9_-]", "_", tx_title)),
@@ -21590,24 +21276,29 @@
                 `data-transcript-id` = tx_title,
                 `data-gene-name` = gene_title,
                 `data-organism-name` = org_name,
-                div(
-                    class = "card-header",
-                    style = "background-color:#E7E7E8; color:black; padding:10px 15px;",
+                build_plot_card_header(
+                    bg_col = "#E7E7E8", fg_col = "black", padding_css = "10px 15px",
                     div(
-                        style = "display:flex; align-items:center; justify-content:space-between; width:100%; gap:10px; min-height:30px;",
+                        class = "plot-card-header-row plot-card-header-row-full",
                         div(
-                            style = "display:flex; align-items:center; gap:8px; min-width:0; flex:1 1 auto; overflow:hidden;",
+                            class = "plot-card-identity",
                             div(
                                 style = "min-width:0; flex:0 1 auto; display:flex; flex-direction:column; justify-content:center; gap:1px; line-height:1.05; overflow:hidden;",
-                                span(style = "display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:nowrap; overflow:hidden;",
+                                span(class = "plot-card-identity-name",
                                     tags$img(src = org_icon,
                                         alt = if (nzchar(org_name)) org_name else "Organism",
                                         style = "width:20px; height:20px; border-radius:50%; object-fit:contain; flex:0 0 20px; background:#f0f4f3;"),
-                                    span(style = "display:inline-block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-style:italic; font-weight:600; color:inherit; font-size:14px;",
-                                        if (nzchar(org_name)) org_name else "Organism"),
+                                    span(
+                                        title = if (nzchar(org_name)) org_name else "Organism",
+                                        style = "display:inline-block; flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-style:italic; font-weight:600; color:inherit; font-size:14px;",
+                                        if (nzchar(org_name)) org_name else "Organism"
+                                    ),
                                     span(style = "color:#8292A1; margin:0 4px; font-size:14px; font-weight:300; flex:0 0 auto;", "|"),
-                                    span(style = "display:inline-block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; font-size:14px; font-weight:600;",
-                                        paste0("Gene: ", gene_title)),
+                                    span(
+                                        title = paste0("Gene: ", gene_title),
+                                        style = "display:inline-block; flex:0 0 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; font-size:14px; font-weight:600;",
+                                        paste0("Gene: ", gene_title)
+                                    ),
                                     alias_evidence_ui
                                 )
                             ),
@@ -21618,7 +21309,7 @@
                             chr_map_ui
                         ),
                         div(
-                            style = "display:flex; align-items:center; gap:8px; flex:0 0 auto;",
+                            class = "plot-card-actions",
                             db_links_ui,
                             tags$button(class = "btn btn-sm btn-export-svg", title = "Export plot as SVG",
                                 onclick = sprintf("exportSVG('plot_homo_%s-plot', '%s_gene_structure.svg')", id_chr, gsub("[^A-Za-z0-9_-]", "_", gene_label)),
@@ -21634,9 +21325,8 @@
 	                    class = "card-body plot-card-body",
 	                    style = "overflow:hidden; padding:0px; width:100%; flex:1 1 auto; min-height:0; display:flex; flex-direction:column;",
 	                    div(class = "plot-card-main",
-                        style = "position:relative; flex:1 1 auto; min-height:0; width:100%; display:flex; align-items:center; justify-content:flex-start; overflow-x:auto; overflow-y:hidden;",
                         div(id = div_id,
-                            style = "position:relative; height:100%; width:100%; min-width:1050px; flex:0 0 auto;",
+                            class = "plot-card-drawing",
                             plotUIHomologous(paste0("plot_homo_", id_chr))
                         )
                     ),
@@ -21681,9 +21371,8 @@
 	                    class = "card-body plot-card-body",
 	                    style = "overflow:hidden; padding:0px; width:100%; flex:1 1 auto; min-height:0; display:flex; flex-direction:column;",
 	                    div(class = "plot-card-main",
-                        style = "position:relative; flex:1 1 auto; min-height:0; width:100%; display:flex; align-items:center; justify-content:flex-start; overflow-x:auto; overflow-y:hidden;",
                         div(id = div_id,
-                            style = "position:relative; height:100%; width:100%; min-width:1050px; flex:0 0 auto;",
+                            class = "plot-card-drawing",
                             plotUIHomologous(paste0("plot_homo_", id_chr))
                         )
                     ),
@@ -21704,24 +21393,29 @@
             `data-transcript-id` = tx_title,
             `data-gene-name` = gene_title,
             `data-organism-name` = org_name,
-            div(
-                class = "card-header",
-                style = "background-color:#E7E7E8; color:black; padding:10px 15px;",
+            build_plot_card_header(
+                bg_col = "#E7E7E8", fg_col = "black", padding_css = "10px 15px",
                 div(
-                    style = "display:flex; align-items:center; justify-content:space-between; width:100%; gap:10px; min-height:30px;",
+                    class = "plot-card-header-row plot-card-header-row-full",
                     div(
-                        style = "display:flex; align-items:center; gap:8px; min-width:0; flex:1 1 auto; overflow:hidden;",
+                        class = "plot-card-identity",
                         div(
                             style = "min-width:0; flex:0 1 auto; display:flex; flex-direction:column; justify-content:center; gap:1px; line-height:1.05; overflow:hidden;",
-                            span(style = "display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:nowrap; overflow:hidden;",
+                            span(class = "plot-card-identity-name",
                                 tags$img(src = org_icon,
                                     alt = if (nzchar(org_name)) org_name else "Organism",
                                     style = "width:20px; height:20px; border-radius:50%; object-fit:contain; flex:0 0 20px; background:#f0f4f3;"),
-                                span(style = "display:inline-block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-style:italic; font-weight:600; color:inherit; font-size:14px;",
-                                    if (nzchar(org_name)) org_name else "Organism"),
+                                span(
+                                    title = if (nzchar(org_name)) org_name else "Organism",
+                                    style = "display:inline-block; flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-style:italic; font-weight:600; color:inherit; font-size:14px;",
+                                    if (nzchar(org_name)) org_name else "Organism"
+                                ),
                                 span(style = "color:#8292A1; margin:0 4px; font-size:14px; font-weight:300; flex:0 0 auto;", "|"),
-                                span(style = "display:inline-block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; font-size:14px; font-weight:600;",
-                                    paste0("Gene: ", gene_title)),
+                                span(
+                                    title = paste0("Gene: ", gene_title),
+                                    style = "display:inline-block; flex:0 0 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; font-size:14px; font-weight:600;",
+                                    paste0("Gene: ", gene_title)
+                                ),
                                 alias_evidence_ui
                             )
                         ),
@@ -21732,7 +21426,7 @@
                         chr_map_ui
                     ),
                     div(
-                        style = "display:flex; align-items:center; gap:8px; flex:0 0 auto;",
+                        class = "plot-card-actions",
                         db_links_ui,
                         tags$button(class = "btn btn-sm btn-export-svg", title = "Export plot as SVG",
                             onclick = sprintf("exportSVG('plot_homo_%s-plot', '%s_gene_structure.svg')", id_chr, gsub("[^A-Za-z0-9_-]", "_", gene_label)),
@@ -21748,9 +21442,8 @@
                 class = "card-body plot-card-body",
                 style = "overflow:hidden; padding:0px; width:100%; flex:1 1 auto; min-height:0; display:flex; flex-direction:column;",
                 div(class = "plot-card-main",
-                    style = "position:relative; flex:1 1 auto; min-height:0; width:100%; display:flex; align-items:center; justify-content:flex-start; overflow-x:auto; overflow-y:hidden;",
                     div(id = div_id,
-                        style = "position:relative; height:100%; width:100%; min-width:1050px; flex:0 0 auto;",
+                        class = "plot-card-drawing",
                         plotUIHomologous(paste0("plot_homo_", id_chr))
                     )
                 ),
@@ -22019,6 +21712,7 @@
     }
 
     append_homologous_cards_dom <- function(ids_chr = character(0)) {
+        try(removeUI(selector = "#homo-plot-cards-container > .figure-studio-ephemeral-card", multiple = TRUE, immediate = TRUE), silent = TRUE)
         append_t0 <- app_perf_now()
         append_stage_t0 <- append_t0
         append_run <- tryCatch(isolate(homoPlotTimingTracker())$run, error = function(e) NULL)
@@ -22448,7 +22142,7 @@
             invisible(NULL)
         }
         if (!is.null(session) && is.function(session$onFlushed)) {
-            session$onFlushed(work_view_guard(release_next_batch), once = TRUE)
+            session$onFlushed(release_next_batch, once = TRUE)
         } else {
             release_next_batch()
         }
@@ -22784,23 +22478,32 @@
             if (is.list(cached)) {
                 return(promises::promise_resolve(list(qid = qid, cache_key = cache_key, cache_hit = TRUE, run = cached)))
             }
-            lastz_future_promise({
-                result <- tryCatch(
-                    run_cached_canonical_lastz(
-                        cache_key = cache_key,
-                        reference_ctx = ref_ctx,
-                        query_ctx = qry_ctx,
-                        engine = "lastz"
-                    ),
-                    error = function(e) list(
-                        status = "engine_error",
-                        stderr = conditionMessage(e),
-                        blocks = data.frame(stringsAsFactors = FALSE),
-                        segments = data.frame(stringsAsFactors = FALSE)
-                    )
-                )
-                list(qid = qid, cache_key = cache_key, cache_hit = FALSE, run = result)
-            }, seed = FALSE)
+            force(qid); force(cache_key)
+            lastz_future_promise(
+                lastz_canonical_future_worker(
+                    cache_key = cache_key,
+                    reference_ctx = reference_ctx,
+                    query_ctx = query_ctx,
+                    engine = engine,
+                    extra_args = extra_args,
+                    base_dir = base_dir,
+                    app_dir = app_dir,
+                    include_query_seq_debug = include_query_seq_debug,
+                    empty_fields = empty_fields
+                ),
+                envir = baseenv(),
+                globals = lastz_canonical_future_globals(
+                    cache_key = cache_key,
+                    reference_ctx = ref_ctx,
+                    query_ctx = qry_ctx,
+                    engine = "lastz",
+                    empty_fields = c("blocks", "segments")
+                ),
+                packages = character(),
+                seed = FALSE
+            ) %...>% (function(worker_res) {
+                list(qid = qid, cache_key = cache_key, cache_hit = FALSE, run = worker_res$run)
+            })
         })
         names(jobs) <- query_ids
         promises::promise_all(.list = jobs) %...>% (session_guard(function(payloads) {
@@ -24664,17 +24367,16 @@
             kingdom = org_kingdom, plot_id = id_chr,
             plot_context = "orthologous", chromosome = chr_title,
             annotation_path = ann_path,
-            prefix_ui = NULL
+            gene_meta = gene_meta_card
         )
         # ── Shared helper: compact transcript card header ───────────────────────
         make_tx_header_ortho <- function(badge_ui, bg_col = "#E7E7E8", fg_col = "black") {
-            div(
-                class = "card-header",
-                style = sprintf("background-color:%s; color:%s; padding:7px 15px;", bg_col, fg_col),
+            build_plot_card_header(
+                bg_col = bg_col, fg_col = fg_col, padding_css = "7px 15px",
                 div(
-                    style = "display:flex; align-items:center; justify-content:space-between; width:100%; gap:10px;",
+                    class = "plot-card-header-row",
                     div(
-                        style = "display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:nowrap; overflow:hidden;",
+                        class = "plot-card-identity plot-card-identity-compact",
                         tags$img(src = org_icon, alt = "",
                             style = "width:13px; height:13px; border-radius:50%; object-fit:contain; flex:0 0 13px; background:#f0f4f3;"),
                         span(style = "font-style:italic; font-weight:600; font-size:10.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
@@ -24689,7 +24391,7 @@
                         badge_ui
                     ),
                     div(
-                        style = "display:flex; align-items:center; gap:8px; flex:0 0 auto;",
+                        class = "plot-card-actions",
                         tags$button(class = "btn btn-sm btn-export-svg", title = "Export plot as SVG",
                             style = "padding:2px 8px; font-size:11px;",
                             onclick = sprintf("exportSVG('plot_ortho_%s-plot', '%s_transcript.svg')", id_chr, gsub("[^A-Za-z0-9_-]", "_", tx_title)),
@@ -24712,24 +24414,29 @@
                 `data-transcript-id` = tx_title,
                 `data-gene-name` = gene_title,
                 `data-organism-name` = org_name,
-                div(
-                    class = "card-header",
-                    style = "background-color:#E7E7E8; color:black; padding:10px 15px;",
+                build_plot_card_header(
+                    bg_col = "#E7E7E8", fg_col = "black", padding_css = "10px 15px",
                     div(
-                        style = "display:flex; align-items:center; justify-content:space-between; width:100%; gap:10px; min-height:30px;",
+                        class = "plot-card-header-row plot-card-header-row-full",
                         div(
-                            style = "display:flex; align-items:center; gap:8px; min-width:0; flex:1 1 auto; overflow:hidden;",
+                            class = "plot-card-identity",
                             div(
                                 style = "min-width:0; flex:0 1 auto; display:flex; flex-direction:column; justify-content:center; gap:1px; line-height:1.05; overflow:hidden;",
-                                span(style = "display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:nowrap; overflow:hidden;",
+                                span(class = "plot-card-identity-name",
                                     tags$img(src = org_icon,
                                         alt = if (nzchar(org_name)) org_name else "Organism",
                                         style = "width:20px; height:20px; border-radius:50%; object-fit:contain; flex:0 0 20px; background:#f0f4f3;"),
-                                    span(style = "display:inline-block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-style:italic; font-weight:600; color:inherit; font-size:14px;",
-                                        if (nzchar(org_name)) org_name else "Organism"),
+                                    span(
+                                        title = if (nzchar(org_name)) org_name else "Organism",
+                                        style = "display:inline-block; flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-style:italic; font-weight:600; color:inherit; font-size:14px;",
+                                        if (nzchar(org_name)) org_name else "Organism"
+                                    ),
                                     span(style = "color:#8292A1; margin:0 4px; font-size:14px; font-weight:300; flex:0 0 auto;", "|"),
-                                    span(style = "display:inline-block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; font-size:14px; font-weight:600;",
-                                        paste0("Gene: ", gene_title)),
+                                    span(
+                                        title = paste0("Gene: ", gene_title),
+                                        style = "display:inline-block; flex:0 0 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; font-size:14px; font-weight:600;",
+                                        paste0("Gene: ", gene_title)
+                                    ),
                                     alias_evidence_ui
                                 )
                             ),
@@ -24740,7 +24447,7 @@
                             chr_map_ui
                         ),
                         div(
-                            style = "display:flex; align-items:center; gap:8px; flex:0 0 auto;",
+                            class = "plot-card-actions",
                             db_links_ui,
                             tags$button(class = "btn btn-sm btn-export-svg", title = "Export plot as SVG",
                                 onclick = sprintf("exportSVG('plot_ortho_%s-plot', '%s_gene_structure.svg')", id_chr, gsub("[^A-Za-z0-9_-]", "_", gene_label)),
@@ -24756,9 +24463,8 @@
 	                    class = "card-body plot-card-body",
 	                    style = "overflow:hidden; padding:0px; width:100%; flex:1 1 auto; min-height:0; display:flex; flex-direction:column;",
 	                    div(class = "plot-card-main",
-                        style = "position:relative; flex:1 1 auto; min-height:0; width:100%; display:flex; align-items:center; justify-content:flex-start; overflow-x:auto; overflow-y:hidden;",
                         div(id = div_id,
-                            style = "position:relative; height:100%; width:100%; min-width:1050px; flex:0 0 auto;",
+                            class = "plot-card-drawing",
                             plotUIOrtologous(paste0("plot_ortho_", id_chr))
                         )
                     ),
@@ -24803,9 +24509,8 @@
 	                    class = "card-body plot-card-body",
 	                    style = "overflow:hidden; padding:0px; width:100%; flex:1 1 auto; min-height:0; display:flex; flex-direction:column;",
 	                    div(class = "plot-card-main",
-                        style = "position:relative; flex:1 1 auto; min-height:0; width:100%; display:flex; align-items:center; justify-content:flex-start; overflow-x:auto; overflow-y:hidden;",
                         div(id = div_id,
-                            style = "position:relative; height:100%; width:100%; min-width:1050px; flex:0 0 auto;",
+                            class = "plot-card-drawing",
                             plotUIOrtologous(paste0("plot_ortho_", id_chr))
                         )
                     ),
@@ -24826,24 +24531,29 @@
             `data-transcript-id` = tx_title,
             `data-gene-name` = gene_title,
             `data-organism-name` = org_name,
-            div(
-                class = "card-header",
-                style = "background-color:#E7E7E8; color:black; padding:10px 15px;",
+            build_plot_card_header(
+                bg_col = "#E7E7E8", fg_col = "black", padding_css = "10px 15px",
                 div(
-                    style = "display:flex; align-items:center; justify-content:space-between; width:100%; gap:10px; min-height:30px;",
+                    class = "plot-card-header-row plot-card-header-row-full",
                     div(
-                        style = "display:flex; align-items:center; gap:8px; min-width:0; flex:1 1 auto; overflow:hidden;",
+                        class = "plot-card-identity",
                         div(
                             style = "min-width:0; flex:0 1 auto; display:flex; flex-direction:column; justify-content:center; gap:1px; line-height:1.05; overflow:hidden;",
-                            span(style = "display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:nowrap; overflow:hidden;",
+                            span(class = "plot-card-identity-name",
                                 tags$img(src = org_icon,
                                     alt = if (nzchar(org_name)) org_name else "Organism",
                                     style = "width:20px; height:20px; border-radius:50%; object-fit:contain; flex:0 0 20px; background:#f0f4f3;"),
-                                span(style = "display:inline-block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-style:italic; font-weight:600; color:inherit; font-size:14px;",
-                                    if (nzchar(org_name)) org_name else "Organism"),
+                                span(
+                                    title = if (nzchar(org_name)) org_name else "Organism",
+                                    style = "display:inline-block; flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-style:italic; font-weight:600; color:inherit; font-size:14px;",
+                                    if (nzchar(org_name)) org_name else "Organism"
+                                ),
                                 span(style = "color:#8292A1; margin:0 4px; font-size:14px; font-weight:300; flex:0 0 auto;", "|"),
-                                span(style = "display:inline-block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; font-size:14px; font-weight:600;",
-                                    paste0("Gene: ", gene_title)),
+                                span(
+                                    title = paste0("Gene: ", gene_title),
+                                    style = "display:inline-block; flex:0 0 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; font-size:14px; font-weight:600;",
+                                    paste0("Gene: ", gene_title)
+                                ),
                                 alias_evidence_ui
                             )
                         ),
@@ -24854,7 +24564,7 @@
                         chr_map_ui
                     ),
                     div(
-                        style = "display:flex; align-items:center; gap:8px; flex:0 0 auto;",
+                        class = "plot-card-actions",
                         db_links_ui,
                         tags$button(class = "btn btn-sm btn-export-svg", title = "Export plot as SVG",
                             onclick = sprintf("exportSVG('plot_ortho_%s-plot', '%s_gene_structure.svg')", id_chr, gsub("[^A-Za-z0-9_-]", "_", gene_label)),
@@ -24870,9 +24580,8 @@
                 class = "card-body plot-card-body",
                 style = "overflow:hidden; padding:0px; width:100%; flex:1 1 auto; min-height:0; display:flex; flex-direction:column;",
                 div(class = "plot-card-main",
-                    style = "position:relative; flex:1 1 auto; min-height:0; width:100%; display:flex; align-items:center; justify-content:flex-start; overflow-x:auto; overflow-y:hidden;",
                     div(id = div_id,
-                        style = "position:relative; height:100%; width:100%; min-width:1050px; flex:0 0 auto;",
+                        class = "plot-card-drawing",
                         plotUIOrtologous(paste0("plot_ortho_", id_chr))
                     )
                 ),
@@ -24958,6 +24667,7 @@
 	                        label    = NULL,
 	                        choices  = c(
 	                            "Biological chain (recommended)" = "similarity_chain",
+	                            "Taxonomic (NCBI lineage)"       = "taxonomic",
 	                            "Loaded order"                   = "load",
 	                            "Organism A-Z"                   = "organism",
 	                            "Reverse current"                = "reverse",
@@ -25070,8 +24780,8 @@
                             label = NULL,
                             choices = c(
                                 "Loaded order" = "load",
-                                "Organism A-Z" = "organism",
-                                "Similarity to reference (planned)" = "similarity"
+                                "Taxonomic (NCBI lineage)" = "taxonomic",
+                                "Organism A-Z" = "organism"
                             ),
                             selected = "load",
                             width = "100%"
@@ -25224,8 +24934,8 @@
                             label = NULL,
                             choices = c(
                                 "Loaded order" = "load",
-                                "Organism A-Z" = "organism",
-                                "Similarity to reference (planned)" = "similarity"
+                                "Taxonomic (NCBI lineage)" = "taxonomic",
+                                "Organism A-Z" = "organism"
                             ),
                             selected = "load",
                             width = "100%"
@@ -25350,6 +25060,7 @@
     })
 
     append_orthologous_cards_dom <- function(ids_chr = character(0)) {
+        try(removeUI(selector = "#ortho-plot-cards-container > .figure-studio-ephemeral-card", multiple = TRUE, immediate = TRUE), silent = TRUE)
         ids_chr <- as.character(ids_chr %||% character(0))
         ids_chr <- ids_chr[nzchar(ids_chr)]
         if (length(ids_chr) == 0L) {
@@ -25522,7 +25233,7 @@
         }
 
         if (!is.null(session) && is.function(session$onFlushed)) {
-            session$onFlushed(work_view_guard(function() bind_secondary(pending_ids)), once = TRUE)
+            session$onFlushed(function() bind_secondary(pending_ids), once = TRUE)
         } else {
             bind_secondary(pending_ids)
         }
@@ -25963,6 +25674,75 @@
         process_isoform_expand_request(input$isoform_expand_request)
     }, ignoreInit = TRUE)
 
+    # Keep Figure Studio's Panel Library synchronized with all loaded gene and
+    # transcript structures even when the workspace is parked on Alignment,
+    # Analytics, or Table (where visualization cards are temporarily unmounted).
+    build_figure_studio_result_catalog_items <- function(ctx = c("homo", "ortho")) {
+        ctx <- match.arg(ctx)
+        is_ortho <- identical(ctx, "ortho")
+        ids_sorted <- tryCatch(
+            as.character(if (is_ortho) sortedPlotIdsOrthologous() else sortedPlotIdsHomologous()),
+            error = function(e) character(0)
+        )
+        ids_active <- tryCatch(
+            as.character(if (is_ortho) activePlotIdsOrthologous() else activePlotIdsHomologous()),
+            error = function(e) character(0)
+        )
+        ids_all <- unique(c(ids_sorted, ids_active))
+        ids_all <- ids_all[nzchar(ids_all)]
+        if (length(ids_all) == 0L) return(list())
+
+        titles_map <- tryCatch(if (is_ortho) titlesOrthologous() else titlesHomologous(), error = function(e) list())
+        org_map <- tryCatch(if (is_ortho) organismInfoOrthologous() else organismInfoHomologous(), error = function(e) list())
+        meta_map <- tryCatch(if (is_ortho) plotGeneMetaOrthologous() else plotGeneMetaHomologous(), error = function(e) list())
+        card_prefix <- if (is_ortho) "ortho-card-" else "homo-card-"
+
+        items <- lapply(ids_all, function(pid) {
+            meta <- tryCatch(meta_map[[pid]], error = function(e) NULL)
+            ttl <- as.character(tryCatch(titles_map[[pid]], error = function(e) "") %||% "")
+            org_info <- tryCatch(org_map[[pid]], error = function(e) NULL)
+            org_name <- trimws(as.character(org_info$name %||% meta$organism_scientific %||% ""))
+            gene_title <- trimws(as.character(meta$display_gene_name %||% meta$matched_gene_name %||% extract_title_field(ttl, "Gene") %||% ""))
+            tx_title <- trimws(as.character(extract_title_field(ttl, "Transcript") %||% ""))
+            chr_title <- trimws(as.character(extract_title_field(ttl, "Chr") %||% ""))
+            if (!nzchar(gene_title)) gene_title <- "Gene"
+            is_canonical_card <- !identical(meta$is_canonical, FALSE)
+            is_transcript <- !is_canonical_card
+            title_parts <- c(
+                if (nzchar(org_name)) org_name else NULL,
+                paste0("Gene: ", gene_title),
+                if (is_transcript && nzchar(tx_title)) {
+                    paste0("Transcript: ", tx_title)
+                } else if (!is_transcript && nzchar(chr_title)) {
+                    paste0("Chr: ", chr_title)
+                } else {
+                    NULL
+                }
+            )
+            list(
+                plotId = pid,
+                rootId = paste0(card_prefix, pid),
+                outputId = paste0("plot_", ctx, "_", pid, "-plot"),
+                title = paste(title_parts, collapse = " | "),
+                geneName = gene_title,
+                organismName = org_name,
+                transcriptId = tx_title,
+                isTranscript = isTRUE(is_transcript)
+            )
+        })
+        unname(items)
+    }
+
+    observe({
+        items <- build_figure_studio_result_catalog_items("homo")
+        session$sendCustomMessage("cgv:figure-studio-catalog", list(context = "homo", items = items))
+    })
+
+    observe({
+        items <- build_figure_studio_result_catalog_items("ortho")
+        session$sendCustomMessage("cgv:figure-studio-catalog", list(context = "ortho", items = items))
+    })
+
     # Figure Studio can request one result plot without forcing the user to
     # expand every transcript card. The module renders once while hidden and is
     # returned to its normal lazy/suspended mode after the SVG is captured.
@@ -25986,13 +25766,42 @@
             return(invisible(NULL))
         }
 
+        missing_dom <- isTRUE(evt$missing_dom)
         if (is_ortho) {
-            hydrate_orthologous_isoform_cards(ids_chr)
+            hydrated_now <- hydrate_orthologous_isoform_cards(ids_chr)
+            if (missing_dom) {
+                for (pid in setdiff(ids_chr, hydrated_now)) {
+                    card_ui <- build_orthologous_plot_card_ui(pid)
+                    if (!is.null(card_ui)) {
+                        card_ui <- htmltools::tagAppendAttributes(card_ui, class = "figure-studio-ephemeral-card")
+                        insertUI(
+                            selector = "#ortho-plot-cards-container",
+                            where = "beforeEnd",
+                            ui = card_ui,
+                            immediate = TRUE
+                        )
+                    }
+                }
+            }
             invisible(lapply(ids_chr, instantiate_orthologous_plot_module))
             handles <- tryCatch(isolate(existingPlotsOrthologous()), error = function(e) list())
             card_prefix <- "ortho-card-"
         } else {
-            hydrate_homologous_isoform_cards(ids_chr, anchor_id = ids_chr[[1L]])
+            hydrated_now <- hydrate_homologous_isoform_cards(ids_chr, anchor_id = ids_chr[[1L]])
+            if (missing_dom) {
+                for (pid in setdiff(ids_chr, hydrated_now)) {
+                    card_ui <- build_homologous_plot_card_ui(pid)
+                    if (!is.null(card_ui)) {
+                        card_ui <- htmltools::tagAppendAttributes(card_ui, class = "figure-studio-ephemeral-card")
+                        insertUI(
+                            selector = "#homo-plot-cards-container",
+                            where = "beforeEnd",
+                            ui = card_ui,
+                            immediate = TRUE
+                        )
+                    }
+                }
+            }
             invisible(lapply(ids_chr, instantiate_homologous_plot_module))
             handles <- tryCatch(isolate(existingPlotsHomologous()), error = function(e) list())
             card_prefix <- "homo-card-"
@@ -26782,6 +26591,10 @@
     })
 
 	    output$ortho_aligned_anchor_ui <- renderUI({
+	        current_mode <- tolower(trimws(as.character(input$ortho_visual_mode %||% "compact")))
+	        if (!identical(current_mode, "aligned")) {
+	            return(NULL)
+	        }
 	        order_mode <- tolower(trimws(as.character(input$ortho_aligned_track_order %||% "similarity_chain")))
 	        ids <- as.character(alignedRepresentativePlotIdsOrthologous() %||% character(0))
 	        aligned_anchor_theme <- tolower(as.character(input$app_theme %||% "light"))
@@ -26805,8 +26618,8 @@
 	                )
 	            )
 	        }
-	        if (!order_mode %in% c("similarity_chain", "manual")) {
-	            return(build_anchor_placeholder("Used in biological/manual order"))
+	        if (!order_mode %in% c("similarity_chain", "taxonomic", "manual")) {
+	            return(build_anchor_placeholder("Used in biological/taxonomic/manual order"))
 	        }
 	        if (length(ids) <= 1L) {
 	            return(build_anchor_placeholder("No anchor available yet"))
@@ -28955,11 +28768,35 @@
     ), ignoreInit = FALSE)
     outputOptions(output, "ortho_aligned_footer", suspendWhenHidden = isTRUE(should_suspend_hidden_ortho_outputs()))
 
+	    output$ortho_pip_reference_chip_ui <- renderUI({
+	        ids <- as.character(pipRepresentativePlotIdsOrthologous() %||% character(0))
+	        assess <- pipReferenceAssessmentOrthologous() %||% list()
+	        selected_id <- trimws(as.character(pipReferencePlotIdOrthologous() %||% ""))
+	        if (length(ids) > 0L && (!nzchar(selected_id) || !selected_id %in% ids)) {
+	            selected_id <- ids[[1]]
+	        }
+	        status_txt <- trimws(as.character(assess$status %||% "pending"))
+	        is_evaluated <- identical(status_txt, "evaluated") && identical(trimws(as.character(assess$reference_id %||% "")), selected_id)
+	        is_unavailable <- identical(status_txt, "unavailable") && identical(trimws(as.character(assess$reference_id %||% "")), selected_id)
+	        chip_bg <- if (is_evaluated) "rgba(75, 160, 115, 0.10)" else if (is_unavailable) "rgba(196, 84, 80, 0.10)" else "rgba(224, 123, 57, 0.10)"
+	        chip_border <- if (is_evaluated) "#75B990" else if (is_unavailable) "#D29792" else "#D49B72"
+	        chip_txt <- if (is_evaluated) "#2F6F4C" else if (is_unavailable) "#8D3E3A" else "#8C4D1E"
+	        chip_label <- if (is_evaluated) "Evaluated" else if (is_unavailable) "Unavailable" else "Pending run"
+	        tags$span(
+	            class = "ortho-pip-reference-chip",
+	            style = paste0(
+	                "display:inline-flex; align-items:center; padding:3px 9px; border-radius:999px; font-size:11px; font-weight:700; ",
+	                "background:", chip_bg, "; border:1px solid ", chip_border, "; color:", chip_txt, ";"
+	            ),
+	            chip_label
+	        )
+	    })
+	    outputOptions(output, "ortho_pip_reference_chip_ui", suspendWhenHidden = FALSE)
+
 	    output$ortho_pip_reference_ui <- renderUI({
 	        ids <- as.character(pipRepresentativePlotIdsOrthologous() %||% character(0))
 	        titles_map <- tryCatch(titlesOrthologous(), error = function(e) list())
 	        org_map <- tryCatch(organismInfoOrthologous(), error = function(e) list())
-            assess <- pipReferenceAssessmentOrthologous() %||% list()
         strip_tx <- function(s) trimws(gsub("\\s*\\|\\s*Transcript:[^|]*", "", s))
         label_for_id <- function(pid) {
             org_txt <- trimws(as.character(((org_map[[pid]] %||% list())$name %||% "")[1] %||% ""))
@@ -28977,44 +28814,19 @@
                 pid
             }
         }
-	        selected_id <- trimws(as.character(pipReferencePlotIdOrthologous() %||% ""))
+	        selected_id <- trimws(as.character(isolate(pipReferencePlotIdOrthologous()) %||% ""))
 	        if (length(ids) > 0L && (!nzchar(selected_id) || !selected_id %in% ids)) {
 	            selected_id <- ids[[1]]
 	        }
         pip_ref_theme <- tolower(as.character(input$app_theme %||% "light"))
         if (!pip_ref_theme %in% c("light", "dark")) pip_ref_theme <- "light"
         is_dark_pip_ref <- identical(pip_ref_theme, "dark")
-        status_txt <- trimws(as.character(assess$status %||% "pending"))
-        is_evaluated <- identical(status_txt, "evaluated") && identical(trimws(as.character(assess$reference_id %||% "")), selected_id)
-        is_unavailable <- identical(status_txt, "unavailable") && identical(trimws(as.character(assess$reference_id %||% "")), selected_id)
-        chip_bg <- if (is_evaluated) "rgba(75, 160, 115, 0.10)" else if (is_unavailable) "rgba(196, 84, 80, 0.10)" else "rgba(224, 123, 57, 0.10)"
-        chip_border <- if (is_evaluated) "#75B990" else if (is_unavailable) "#D29792" else "#D49B72"
-        chip_txt <- if (is_evaluated) "#2F6F4C" else if (is_unavailable) "#8D3E3A" else "#8C4D1E"
-        chip_label <- if (is_evaluated) "Evaluated" else if (is_unavailable) "Unavailable" else "Pending run"
-        detail_txt <- trimws(as.character(
-            if (is_evaluated || is_unavailable) {
-                assess$detail %||% assess$summary %||% ""
-            } else {
-                if (length(ids) > 0L) {
-                    "Reference-centered view: run the selected reference once to measure support across the visible organisms."
-                } else {
-                    "Load cross-species comparison tracks first, then choose a reference and run local alignments."
-                }
-            }
-        ))
         div(
             class = "ortho-aligned-control ortho-aligned-control--select",
             div(
                 class = "ortho-pip-reference-label",
                 tags$span("Reference track:", class = "ortho-aligned-control-label"),
-                tags$span(
-                    class = "ortho-pip-reference-chip",
-                    style = paste0(
-                        "display:inline-flex; align-items:center; padding:3px 9px; border-radius:999px; font-size:11px; font-weight:700; ",
-                        "background:", chip_bg, "; border:1px solid ", chip_border, "; color:", chip_txt, ";"
-                    ),
-                    chip_label
-                )
+                uiOutput("ortho_pip_reference_chip_ui", inline = TRUE)
             ),
             if (length(ids) > 0L) {
                 shiny::selectInput(
@@ -29817,7 +29629,7 @@
                         ),
                         inherit.aes = FALSE,
                         color = axis_color,
-                        size = 3.0,
+                        size = 3.2,
                         fontface = "bold"
                     )
                 }
@@ -29854,7 +29666,7 @@
             # Gene + strand and transcript labels are now embedded in the
             # y-axis multi-line labels (see display_rows$label in the scene).
             # The right-side track_label_df overlay is suppressed here.
-            ggplot2::annotate("text", x = ref_gene_center_disp, y = ref_row_y + 0.50, label = ref_label_main, color = axis_color, size = 4.2, fontface = "bold.italic") +
+            ggplot2::annotate("text", x = ref_gene_center_disp, y = ref_row_y + 0.50, label = ref_label_main, color = axis_color, size = 4.4, fontface = "bold.italic") +
             ggplot2::scale_y_continuous(
                 breaks = display_rows$y,
                 labels = display_rows$label,
@@ -29874,26 +29686,27 @@
                 clip = "on"
             ) +
             ggplot2::labs(x = "Reference locus coordinate system", y = NULL) +
-            ggplot2::theme_minimal(base_size = 12) +
+            ggplot2::theme_minimal(base_size = 12.2) +
             ggplot2::theme(
                 panel.background = ggplot2::element_rect(fill = bg_color, color = NA),
                 plot.background = ggplot2::element_rect(fill = bg_color, color = NA),
                 panel.grid.major.x = ggplot2::element_blank(),
                 panel.grid.minor = ggplot2::element_blank(),
                 panel.grid.major.y = ggplot2::element_blank(),
-                axis.text.x = ggplot2::element_text(color = axis_color, size = 11),
+                axis.text.x = ggplot2::element_text(color = axis_color, size = 11.0),
                 axis.text.y = ggplot2::element_text(
                     color      = axis_color,
-                    size       = 9.5,
+                    size       = 10.5,
                     face       = "bold.italic",
-                    lineheight = 1.2,
+                    lineheight = 1.15,
                     hjust      = 1,
-                    margin     = ggplot2::margin(r = 4, unit = "pt")
+                    margin     = ggplot2::margin(r = 5, unit = "pt")
                 ),
-                axis.title.x = ggplot2::element_text(color = axis_color, size = 12, face = "bold"),
+                axis.title.x = ggplot2::element_text(color = axis_color, size = 11.6, face = "bold"),
                 axis.title.y = ggplot2::element_blank(),
                 axis.line.x  = ggplot2::element_blank(),
-                axis.ticks.x = ggplot2::element_blank()
+                axis.ticks.x = ggplot2::element_blank(),
+                plot.margin  = ggplot2::margin(t = 4, r = 20, b = 4, l = 4, unit = "pt")
             )
 
         pip_exon_hover_n <- if (is.data.frame(exon_hover_df)) as.integer(nrow(exon_hover_df)) else 0L
@@ -29919,8 +29732,8 @@
         )
         safe_girafe(
             ggobj = p,
-            width_svg = 14,
-            height_svg = max(3.6, 1.2 + length(ids) * 0.78),
+            width_svg = 12.2,
+            height_svg = max(3.6, 1.15 + length(ids) * 0.78),
             transport_label = "ortho_pip_blocks",
 	            options = list(
 	                ggiraph::opts_hover(css = ""),
@@ -29980,24 +29793,23 @@
         span_label <- as.character(scene$span_label %||% "Gene + 10 kb")
         min_identity <- as.numeric(scene$min_identity %||% 70)
         min_length <- as.integer(scene$min_block_length %||% 100L)
-        ref_window_txt <- if (!is.null(ref_ctx)) {
+        aligned_ref_window <- resolve_lastz_aligned_reference_window(
+            ref_ctx,
+            fallback_start = scene$ref_window_start,
+            fallback_end = scene$ref_window_end
+        )
+        ref_window_txt <- if (!is.null(ref_ctx) && is.finite(aligned_ref_window$start) && is.finite(aligned_ref_window$end)) {
             paste0(
                 as.character(scene$ref_ctx$seqid %||% ref_ctx$seqid %||% ""),
                 ":",
-                format(as.integer(scene$ref_window_start %||% NA_integer_), big.mark = ","),
+                format(as.integer(aligned_ref_window$start), big.mark = ","),
                 "-",
-                format(as.integer(scene$ref_window_end %||% NA_integer_), big.mark = ",")
+                format(as.integer(aligned_ref_window$end), big.mark = ",")
             )
         } else {
             "N/A"
         }
-        ref_window_bp <- if (!is.null(ref_ctx)) {
-            start_i <- suppressWarnings(as.integer(scene$ref_window_start %||% ref_ctx$window_start %||% NA_integer_))
-            end_i <- suppressWarnings(as.integer(scene$ref_window_end %||% ref_ctx$window_end %||% NA_integer_))
-            if (is.finite(start_i) && is.finite(end_i) && end_i >= start_i) end_i - start_i + 1L else NA_integer_
-        } else {
-            NA_integer_
-        }
+        ref_window_bp <- aligned_ref_window$bp
         flank_bp <- parse_locus_window_flank_bp(input$ortho_pip_span %||% "gene", default_bp = 0L)
         scope_txt <- if (flank_bp <= 0L) "Gene body only (0 bp flanks)" else paste0("Gene + ", format(as.integer(flank_bp), big.mark = ","), " bp flanks")
         block_total <- as.integer(scene$raw_block_total %||% 0L)
@@ -30035,11 +29847,35 @@
     ), ignoreInit = FALSE)
     outputOptions(output, "ortho_pip_footer", suspendWhenHidden = isTRUE(should_suspend_hidden_ortho_outputs()))
 
+    output$ortho_multipip_reference_chip_ui <- renderUI({
+        ids <- as.character(pipRepresentativePlotIdsOrthologous() %||% character(0))
+        assess <- multipipReferenceAssessmentOrthologous() %||% list()
+        selected_id <- trimws(as.character(multipipReferencePlotIdOrthologous() %||% ""))
+        if (length(ids) > 0L && (!nzchar(selected_id) || !selected_id %in% ids)) {
+            selected_id <- ids[[1]]
+        }
+        status_txt <- trimws(as.character(assess$status %||% "pending"))
+        is_evaluated <- identical(status_txt, "evaluated") && identical(trimws(as.character(assess$reference_id %||% "")), selected_id)
+        is_unavailable <- identical(status_txt, "unavailable") && identical(trimws(as.character(assess$reference_id %||% "")), selected_id)
+        chip_bg <- if (is_evaluated) "rgba(76, 150, 96, 0.12)" else if (is_unavailable) "rgba(196, 84, 80, 0.10)" else "rgba(196, 133, 68, 0.12)"
+        chip_border <- if (is_evaluated) "#6EA776" else if (is_unavailable) "#D29792" else "#C18A54"
+        chip_txt <- if (is_evaluated) "#3C6A43" else if (is_unavailable) "#8D3E3A" else "#8B5B2C"
+        chip_label <- if (is_evaluated) "Evaluated" else if (is_unavailable) "Unavailable" else "Pending run"
+        tags$span(
+            class = "ortho-pip-reference-chip",
+            style = paste0(
+                "display:inline-flex; align-items:center; padding:3px 9px; border-radius:999px; font-size:11px; font-weight:700; ",
+                "background:", chip_bg, "; border:1px solid ", chip_border, "; color:", chip_txt, ";"
+            ),
+            chip_label
+        )
+    })
+    outputOptions(output, "ortho_multipip_reference_chip_ui", suspendWhenHidden = FALSE)
+
     output$ortho_multipip_reference_ui <- renderUI({
         ids <- as.character(pipRepresentativePlotIdsOrthologous() %||% character(0))
         titles_map <- tryCatch(titlesOrthologous(), error = function(e) list())
         org_map <- tryCatch(organismInfoOrthologous(), error = function(e) list())
-        assess <- multipipReferenceAssessmentOrthologous() %||% list()
         strip_tx <- function(s) trimws(gsub("\\s*\\|\\s*Transcript:[^|]*", "", s))
         label_for_id <- function(pid) {
             org_txt <- trimws(as.character(((org_map[[pid]] %||% list())$name %||% "")[1] %||% ""))
@@ -30057,33 +29893,19 @@
                 pid
             }
         }
-        selected_id <- trimws(as.character(multipipReferencePlotIdOrthologous() %||% ""))
+        selected_id <- trimws(as.character(isolate(multipipReferencePlotIdOrthologous()) %||% ""))
         if (length(ids) > 0L && (!nzchar(selected_id) || !selected_id %in% ids)) {
             selected_id <- ids[[1]]
         }
         multipip_ref_theme <- tolower(as.character(input$app_theme %||% "light"))
         if (!multipip_ref_theme %in% c("light", "dark")) multipip_ref_theme <- "light"
         is_dark_multipip_ref <- identical(multipip_ref_theme, "dark")
-        status_txt <- trimws(as.character(assess$status %||% "pending"))
-        is_evaluated <- identical(status_txt, "evaluated") && identical(trimws(as.character(assess$reference_id %||% "")), selected_id)
-        is_unavailable <- identical(status_txt, "unavailable") && identical(trimws(as.character(assess$reference_id %||% "")), selected_id)
-        chip_bg <- if (is_evaluated) "rgba(76, 150, 96, 0.12)" else if (is_unavailable) "rgba(196, 84, 80, 0.10)" else "rgba(196, 133, 68, 0.12)"
-        chip_border <- if (is_evaluated) "#6EA776" else if (is_unavailable) "#D29792" else "#C18A54"
-        chip_txt <- if (is_evaluated) "#3C6A43" else if (is_unavailable) "#8D3E3A" else "#8B5B2C"
-        chip_label <- if (is_evaluated) "Evaluated" else if (is_unavailable) "Unavailable" else "Pending run"
         div(
             class = "ortho-aligned-control ortho-aligned-control--select",
             div(
                 class = "ortho-pip-reference-label",
                 tags$span("Reference track:", class = "ortho-aligned-control-label"),
-                tags$span(
-                    class = "ortho-pip-reference-chip",
-                    style = paste0(
-                        "display:inline-flex; align-items:center; padding:3px 9px; border-radius:999px; font-size:11px; font-weight:700; ",
-                        "background:", chip_bg, "; border:1px solid ", chip_border, "; color:", chip_txt, ";"
-                    ),
-                    chip_label
-                )
+                uiOutput("ortho_multipip_reference_chip_ui", inline = TRUE)
             ),
             if (length(ids) > 0L) {
                 shiny::selectInput(
@@ -30541,11 +30363,11 @@
                         ggplot2::theme(
                             axis.text.y = ggplot2::element_text(
                                 color  = axis_color,   # visible, italic
-                                size   = 11,
+                                size   = 11.0,
                                 face   = "bold.italic",
                                 hjust  = 1,
                                 lineheight = 1.15,
-                                margin = ggplot2::margin(r = 4, unit = "pt")
+                                margin = ggplot2::margin(r = 5, unit = "pt")
                             )
                         )
                 )
@@ -30762,14 +30584,14 @@
                     ggplot2::aes(x = x_show_max - 0.004 * x_show_span,
                                  y = y + pip_inset - 0.04, label = "100%"),
                     inherit.aes = FALSE,
-                    color = axis_color, size = 2.5, hjust = 1, vjust = 1
+                    color = axis_color, size = 2.9, hjust = 1, vjust = 1
                 ) +
                 ggplot2::geom_text(
                     data = query_rows,
                     ggplot2::aes(x = x_show_max - 0.004 * x_show_span,
                                  y = y - pip_inset + 0.04, label = "50%"),
                     inherit.aes = FALSE,
-                    color = axis_color, size = 2.5, hjust = 1, vjust = 0
+                    color = axis_color, size = 2.9, hjust = 1, vjust = 0
                 ) +
                 # Layer 7: identity segments (on top of everything).
                 # When there are many visible segments the SVG would be too large
@@ -30849,17 +30671,17 @@
                 ) +
                 ggplot2::scale_color_identity() +
                 ggplot2::labs(x = "Reference locus coordinate system", y = NULL) +
-                ggplot2::theme_minimal(base_size = 12) +
+                ggplot2::theme_minimal(base_size = 12.2) +
                 ggplot2::theme(
                     panel.background  = ggplot2::element_rect(fill = bg_color, color = NA),
                     plot.background   = ggplot2::element_rect(fill = bg_color, color = NA),
                     panel.grid        = ggplot2::element_blank(),
-                    axis.text.y       = ggplot2::element_text(color = axis_color, size = 9.5, face = "bold.italic", hjust = 1, lineheight = 1.2, margin = ggplot2::margin(r = 4, unit = "pt")),
-                    axis.text.x       = ggplot2::element_text(color = axis_color, size = 11),
-                    axis.title.x      = ggplot2::element_text(color = axis_color, size = 12, face = "bold"),
+                    axis.text.y       = ggplot2::element_text(color = axis_color, size = 10.5, face = "bold.italic", hjust = 1, lineheight = 1.15, margin = ggplot2::margin(r = 5, unit = "pt")),
+                    axis.text.x       = ggplot2::element_text(color = axis_color, size = 11.0),
+                    axis.title.x      = ggplot2::element_text(color = axis_color, size = 11.6, face = "bold"),
                     axis.title.y      = ggplot2::element_blank(),
                     axis.ticks        = ggplot2::element_blank(),
-                    plot.margin       = ggplot2::margin(t = -6, r = 0, b = 4, l = 0, unit = "pt")
+                    plot.margin       = ggplot2::margin(t = -6, r = 20, b = 4, l = 4, unit = "pt")
                 )
 
             if (!is.data.frame(segments_df) || nrow(segments_df) == 0L) {
@@ -30887,14 +30709,14 @@
         }
 
         # --- Combine gene panel + identity tracks via patchwork ---
-        gene_h   <- 0.84   # slightly taller reference panel without reopening the inter-panel gap
-        tracks_h <- max(2.0, 1.2 + n_query * 0.95)
+        gene_h   <- 0.86   # slightly taller reference panel without reopening the inter-panel gap
+        tracks_h <- max(2.2, 1.15 + n_query * 0.94)
         combined <- p_gene / p +
             patchwork::plot_layout(heights = c(gene_h, tracks_h)) &
             ggplot2::theme(
                 plot.background  = ggplot2::element_rect(fill = bg_color, color = NA),
                 panel.background = ggplot2::element_rect(fill = bg_color, color = NA),
-                plot.margin      = ggplot2::margin(t = 0, r = 0, b = 0, l = 0, unit = "pt")
+                plot.margin      = ggplot2::margin(t = 0, r = 20, b = 2, l = 4, unit = "pt")
             )
 
         multipip_segment_hover_n <- if (is.data.frame(segments_hover_df)) as.integer(nrow(segments_hover_df)) else 0L
@@ -30914,7 +30736,7 @@
         )
         safe_girafe(
             ggobj      = combined,
-            width_svg  = 14,
+            width_svg  = 12.2,
             height_svg = gene_h + tracks_h,
             transport_label = "ortho_multipip",
             options = list(
@@ -31203,11 +31025,6 @@
             return(invisible(NULL))
         }
 
-        active_ids <- if (identical(panel, "orthologous")) activePlotIdsOrthologous() else activePlotIdsHomologous()
-        if (!panel %in% c("homologous", "orthologous") || !id_txt %in% as.character(active_ids)) {
-            return(invisible(NULL))
-        }
-
         if (!isTRUE(deletion_confirmation_enabled())) {
             if (panel == "homologous") remove_homologous_plot(id_txt, announce = TRUE)
             if (panel == "orthologous") remove_orthologous_plot(id_txt, announce = TRUE)
@@ -31216,21 +31033,11 @@
 
         pendingPlotDeletePanel(panel)
         pendingPlotDeleteId(id_txt)
-        nextPlotDeleteIntent <<- nextPlotDeleteIntent + 1
-        delete_owner <- list(intent_id = paste0("delete_", nextPlotDeleteIntent),
-            panel = panel, plot_id = id_txt,
-            operation_id = get_search_run_mode_state(panel)$mode_state$id,
-            request_id = stateHelpersDomain$get_search_request_id(panel),
-            preparation_token = isolate(preparation_state_for_mode(panel)$token()),
-            source_key = if (identical(panel, "orthologous")) orthologous_search_source_key() else NULL,
-            cancellation = if (identical(panel, "orthologous")) capture_orthologous_cancellation_owner() else NULL)
-        pendingPlotDeleteOwner(delete_owner)
         plot_label <- get_plot_delete_title(panel, id_txt)
 
         showModal(
             modalDialog(
                 title = "Delete Visualization",
-                tags$span(style = "display:none", `data-cgv-delete-intent` = delete_owner$intent_id),
                 tags$p("Are you sure you want to delete this visualization?"),
                 tags$p(tags$strong(plot_label)),
                 tags$p("This action cannot be undone."),
@@ -31248,27 +31055,13 @@
         )
     })
 
-    observeEvent(input$cgv_plot_delete_confirmed,
+    observeEvent(input$confirm_delete_plot_btn,
         {
-            accepted <- input$cgv_plot_delete_confirmed %||% list()
-            owner <- pendingPlotDeleteOwner()
-            if (!is.list(owner) || !identical(accepted$intent_id, owner$intent_id)) return(invisible(NULL))
+            removeModal()
             panel <- as.character(pendingPlotDeletePanel() %||% "")
             id_txt <- as.character(pendingPlotDeleteId() %||% "")
             pendingPlotDeletePanel("")
             pendingPlotDeleteId("")
-            pendingPlotDeleteOwner(NULL)
-
-            active_ids <- if (identical(panel, "orthologous")) activePlotIdsOrthologous() else activePlotIdsHomologous()
-            if (!identical(panel, owner$panel) || !identical(id_txt, owner$plot_id) ||
-                !id_txt %in% as.character(active_ids) ||
-                !identical(owner$operation_id, get_search_run_mode_state(panel)$mode_state$id) ||
-                !identical(owner$request_id, stateHelpersDomain$get_search_request_id(panel)) ||
-                !identical(owner$preparation_token, isolate(preparation_state_for_mode(panel)$token())) ||
-                (identical(panel, "orthologous") && !identical(owner$source_key, orthologous_search_source_key()))) {
-                return(invisible(NULL))
-            }
-            removeModal()
 
             if (!nzchar(panel) || !nzchar(id_txt)) {
                 emit_popup_status("Visualizations", "No visualization was selected for deletion.", tone = "warning", clear = TRUE)
@@ -31278,7 +31071,7 @@
             if (identical(panel, "homologous")) {
                 ok <- isTRUE(remove_homologous_plot(id_txt, announce = TRUE))
             } else if (identical(panel, "orthologous")) {
-                cancel_orthologous_background_rescue("delete_visualization", owner$cancellation)
+                cancel_orthologous_background_rescue("delete_visualization")
                 ok <- isTRUE(remove_orthologous_plot(id_txt, announce = TRUE))
             } else {
                 ok <- FALSE
@@ -33678,27 +33471,27 @@
         base_bg <- if (dark) "#1A2B3C" else "#FFFFFF"
         base_text <- if (dark) "#D0E4F0" else "#2C3E50"
         grid_col <- if (dark) "#2A3F59" else "#E5EAED"
-        ggplot2::theme_minimal(base_size = 10.2, base_family = "sans") +
+        ggplot2::theme_minimal(base_size = 12.0, base_family = "sans") +
             ggplot2::theme(
                 plot.background = ggplot2::element_rect(fill = base_bg, color = NA),
                 panel.background = ggplot2::element_rect(fill = base_bg, color = NA),
                 panel.grid.major = ggplot2::element_line(color = grid_col, linewidth = 0.28),
                 panel.grid.minor = ggplot2::element_blank(),
                 text = ggplot2::element_text(color = base_text, family = "sans"),
-                axis.text = ggplot2::element_text(color = base_text, size = 8.4),
-                axis.title = ggplot2::element_text(color = base_text, size = 9.1),
+                axis.text = ggplot2::element_text(color = base_text, size = 10.6),
+                axis.title = ggplot2::element_text(color = base_text, size = 11.2),
                 legend.background = ggplot2::element_rect(fill = base_bg, color = NA),
-                legend.text = ggplot2::element_text(color = base_text, size = 8.3),
-                legend.title = ggplot2::element_text(color = base_text, face = "bold", size = 8.4),
+                legend.text = ggplot2::element_text(color = base_text, size = 10.2),
+                legend.title = ggplot2::element_text(color = base_text, face = "bold", size = 10.6),
                 plot.title = ggplot2::element_text(
-                    color = base_text, face = "bold", size = 12.5,
+                    color = base_text, face = "bold", size = 13.8,
                     hjust = 0.5, margin = ggplot2::margin(b = 3)
                 ),
                 plot.subtitle = ggplot2::element_text(
-                    color = if (dark) "#A8C5DA" else "#546E7A", size = 9.8,
+                    color = if (dark) "#A8C5DA" else "#546E7A", size = 10.3,
                     hjust = 0.5, margin = ggplot2::margin(b = 6)
                 ),
-                strip.text = ggplot2::element_text(color = base_text, face = "bold", size = 8.8),
+                strip.text = ggplot2::element_text(color = base_text, face = "bold", size = 10.2),
                 plot.margin = ggplot2::margin(6, 8, 6, 8)
             )
     }
@@ -33741,31 +33534,31 @@
         if (!is.finite(n) || n < 1L) n <- 1L
         if (n <= 8L) {
             return(list(
-                axis_text_size = 8.4,
+                axis_text_size = 10.4,
                 label_width = 58L,
-                per_item = 0.42,
-                max_h = 6.8,
-                heatmap_x_size = 7.4,
+                per_item = 0.46,
+                max_h = 7.4,
+                heatmap_x_size = 8.6,
                 sparse_step = 1L
             ))
         }
         if (n <= 16L) {
             return(list(
-                axis_text_size = 8.0,
+                axis_text_size = 9.4,
                 label_width = 44L,
-                per_item = 0.50,
-                max_h = 9.8,
-                heatmap_x_size = 7.1,
+                per_item = 0.52,
+                max_h = 10.2,
+                heatmap_x_size = 8.0,
                 sparse_step = 1L
             ))
         }
         if (n <= 30L) {
             return(list(
-                axis_text_size = 7.5,
+                axis_text_size = 8.4,
                 label_width = 34L,
                 per_item = 0.60,
                 max_h = 14.0,
-                heatmap_x_size = 6.8,
+                heatmap_x_size = 7.4,
                 sparse_step = 2L
             ))
         }
@@ -33892,33 +33685,47 @@
         )
     }
 
-    analytics_label_panel_width <- function(label_rows) {
+    analytics_label_panel_width <- function(label_rows, text_size = 10.4, main_width = 4.3, width_svg = 7.0) {
         if (is.null(label_rows) || !is.data.frame(label_rows) || nrow(label_rows) == 0L) {
-            return(1.00)
+            return(1.20)
         }
-        max_chars <- max(
+        max_chars <- suppressWarnings(max(
             nchar(as.character(label_rows$gene %||% ""), type = "width"),
             nchar(as.character(label_rows$organism %||% ""), type = "width"),
             na.rm = TRUE
-        )
-        width_val <- 0.72 + (max_chars / 34)
-        max(0.98, min(1.36, width_val))
+        ))
+        if (!is.finite(max_chars) || max_chars <= 0) max_chars <- 12
+        # Reserve actual physical width in inches for the longest gene/species
+        # label so Cross-Species organism names never clip on the left edge.
+        req_in <- max(1.15, (min(max_chars, 28) * 0.60 * text_size + 20) / 72)
+        frac <- min(0.39, max(0.16, req_in / max(as.numeric(width_svg), 4.5)))
+        main_width * frac / (1 - frac)
     }
 
-    analytics_label_panel_plot <- function(label_rows, dark = FALSE, text_size = 8.4) {
+    analytics_label_panel_plot <- function(label_rows, dark = FALSE, text_size = 10.4) {
         if (is.null(label_rows) || !is.data.frame(label_rows) || nrow(label_rows) == 0L) {
             return(NULL)
         }
         base_text <- if (dark) "#D0E4F0" else "#2C3E50"
         bg_fill <- if (dark) "#1A2B3C" else "#FFFFFF"
         org_rows <- label_rows[nzchar(trimws(as.character(label_rows$organism %||% ""))), , drop = FALSE]
+        max_chars <- suppressWarnings(max(
+            nchar(as.character(label_rows$gene %||% ""), type = "width"),
+            nchar(as.character(label_rows$organism %||% ""), type = "width"),
+            na.rm = TRUE
+        ))
+        eff_size <- if (is.finite(max_chars) && max_chars > 26) {
+            max(7.6, text_size * (26 / max_chars))
+        } else {
+            text_size
+        }
 
         p <- ggplot2::ggplot(label_rows, ggplot2::aes(x = 1, y = axis_id)) +
             ggplot2::geom_text(
                 ggplot2::aes(label = gene),
                 hjust = 1,
-                nudge_y = 0.18,
-                size = text_size / 2.9,
+                nudge_y = 0.20,
+                size = eff_size / 2.9,
                 color = base_text,
                 family = "sans",
                 lineheight = 0.95
@@ -33930,7 +33737,7 @@
             ggplot2::theme(
                 plot.background = ggplot2::element_rect(fill = bg_fill, color = NA),
                 panel.background = ggplot2::element_rect(fill = bg_fill, color = NA),
-                plot.margin = ggplot2::margin(6, -18, 6, 8)
+                plot.margin = ggplot2::margin(6, 2, 6, 8)
             )
 
         if (nrow(org_rows) > 0L) {
@@ -33938,8 +33745,8 @@
                 data = org_rows,
                 ggplot2::aes(label = organism),
                 hjust = 1,
-                nudge_y = -0.18,
-                size = max(6.8, text_size - 0.25) / 2.9,
+                nudge_y = -0.20,
+                size = max(6.8, eff_size - 0.30) / 2.9,
                 color = base_text,
                 family = "sans",
                 fontface = "italic",
@@ -33951,10 +33758,7 @@
     }
 
     analytics_compose_with_label_panel <- function(label_plot, main_plot, label_width, main_width) {
-        (label_plot + main_plot + patchwork::plot_layout(widths = c(label_width, main_width))) &
-            ggplot2::theme(
-                plot.margin = ggplot2::margin(6, 8, 6, -34)
-            )
+        label_plot + main_plot + patchwork::plot_layout(widths = c(label_width, main_width))
     }
 
     analytics_girafe_options <- function(hover_css = "opacity:0.88;stroke:white;stroke-width:1.2px;") {
@@ -34272,7 +34076,7 @@
 
             df_prep <- df_base %>%
                 dplyr::mutate(
-                    Intron_bp = pmax(0L, as.integer(Gene_Length_bp) - as.integer(Exonic_bp)),
+                    Intron_bp = as.integer(.intron_bp),
                     UTR_bp    = pmax(0L, as.integer(Exonic_bp) - as.integer(CDS_bp)),
                     CDS_bp    = pmax(0L, as.integer(CDS_bp))
                 ) %>%
@@ -34313,19 +34117,20 @@
                 ggplot2::scale_y_continuous(labels = scales::label_number(scale_cut = scales::cut_short_scale())) +
                 ggplot2::labs(
                     title = "Gene Architecture",
-                    subtitle = "Base pair composition: CDS | UTR | Introns",
+                    subtitle = "CDS, UTRs and introns in the representative transcript",
                     x = NULL, y = "bp", fill = "Region"
                 ) +
                 analytics_gg_theme(dark = is_dark) +
                 ggplot2::theme(
                     axis.text.y = if (use_label_panel) ggplot2::element_blank() else ggplot2::element_text(size = dens$axis_text_size, hjust = 1),
                     axis.ticks.y = ggplot2::element_blank(),
-                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, -16) else ggplot2::margin(6, 8, 6, 8)
+                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, 2) else ggplot2::margin(6, 8, 6, 8)
                 )
 
+            arch_width_svg <- if (use_label_panel) 7.1 else 6.5
             ggobj <- if (use_label_panel) {
                 label_plot <- analytics_label_panel_plot(label_rows, dark = is_dark, text_size = dens$axis_text_size)
-                label_width <- analytics_label_panel_width(label_rows)
+                label_width <- analytics_label_panel_width(label_rows, text_size = dens$axis_text_size, main_width = 4.3, width_svg = arch_width_svg)
                 analytics_compose_with_label_panel(label_plot, p, label_width, 4.3)
             } else {
                 p
@@ -34333,10 +34138,10 @@
 
             safe_girafe(
                 ggobj = ggobj,
-                width_svg = 8.4,
+                width_svg = arch_width_svg,
                 height_svg = analytics_svg_height(
                     n_genes,
-                    min_h = 2.35, max_h = dens$max_h, base = 1.25, per_item = dens$per_item
+                    min_h = 2.45, max_h = dens$max_h, base = 1.35, per_item = dens$per_item
                 ),
                 transport_label = paste0(mode, "_gene_architecture"),
                 bg = if (is_dark) "#1A2B3C" else "#FFFFFF",
@@ -34365,7 +34170,7 @@
             df_prep <- get_cached_analytics_prepared_df(df, mode = mode, order_mode = order_mode) %>%
                 dplyr::mutate(
                     Exonic_bp   = pmax(0L, as.integer(Exonic_bp)),
-                    Intronic_bp = pmax(0L, as.integer(Gene_Length_bp) - as.integer(Exonic_bp)),
+                    Intronic_bp = as.integer(.intron_bp),
                     Exons       = dplyr::coalesce(as.integer(Exons), 0L),
                     Introns     = dplyr::coalesce(as.integer(Introns), 0L),
                     Exonic_bp   = dplyr::coalesce(Exonic_bp, 0L),
@@ -34445,7 +34250,7 @@
                     legend.position = "top",
                     axis.text.y = if (use_label_panel) ggplot2::element_blank() else ggplot2::element_text(size = dens$axis_text_size, hjust = 1),
                     axis.ticks.y = ggplot2::element_blank(),
-                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, -16) else ggplot2::margin(6, 8, 6, 8)
+                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, 2) else ggplot2::margin(6, 8, 6, 8)
                 )
 
             p_bp <- ggplot2::ggplot(
@@ -34473,7 +34278,7 @@
                     legend.position = "top",
                     axis.text.y = ggplot2::element_blank(),
                     axis.ticks.y = ggplot2::element_blank(),
-                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, -12) else ggplot2::margin(6, 8, 6, 8)
+                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, 4) else ggplot2::margin(6, 8, 6, 8)
                 )
 
             h_svg <- analytics_svg_height(
@@ -34491,7 +34296,7 @@
 
             combined <- if (use_label_panel) {
                 label_plot <- analytics_label_panel_plot(label_rows, dark = is_dark, text_size = dens$axis_text_size)
-                label_width <- analytics_label_panel_width(label_rows)
+                label_width <- analytics_label_panel_width(label_rows, text_size = dens$axis_text_size, main_width = 5.2, width_svg = 9.6)
                 analytics_compose_with_label_panel(label_plot, chart_pair, label_width, 5.2)
             } else {
                 chart_pair
@@ -34580,7 +34385,7 @@
                     position = "dodge", width = 0.48,
                     color = bar_border_col, linewidth = 0.35
                 ) +
-                ggplot2::coord_flip(ylim = c(0, 50)) +
+                ggplot2::coord_flip(ylim = c(0, 53)) +
                 ggplot2::scale_x_discrete(labels = if (use_label_panel) NULL else axis_label_map, limits = rev) +
                 ggplot2::scale_fill_manual(values = pal_bases) +
                 ggplot2::scale_y_continuous(
@@ -34588,14 +34393,14 @@
                 ) +
                 ggplot2::labs(
                     title = "Nucleotide Composition",
-                    subtitle = "Percentage of each nucleotide in the gene sequence",
+                    subtitle = "Base percentages and GC content for the sequence counted",
                     x = NULL, y = "Percentage (%)", fill = "Base"
                 ) +
                 analytics_gg_theme(dark = is_dark) +
                 ggplot2::theme(
                     axis.text.y = if (use_label_panel) ggplot2::element_blank() else ggplot2::element_text(size = dens$axis_text_size, hjust = 1),
                     axis.ticks.y = ggplot2::element_blank(),
-                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, -16) else ggplot2::margin(6, 8, 6, 8)
+                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, 2) else ggplot2::margin(6, 8, 6, 8)
                 )
 
             # Añadir anotación de GC% por gen
@@ -34607,22 +34412,23 @@
                 ggiraph::geom_text_interactive(
                     data = df_gc,
                     ggplot2::aes(
-                        x = axis_id, y = 47,
+                        x = axis_id, y = 52.5,
                         label = paste0("GC: ", round(GC, 1), "%"),
                         tooltip = paste0("GC: ", round(GC, 2), "%"),
                         data_id = paste0(axis_id, "_gc"),
                         fill = NULL
                     ),
                     hjust = 1,
-                    size = 2.7,
+                    size = 3.75,
                     color = if (is_dark) "#A0C8E0" else "#455A64",
                     fontface = "bold",
                     inherit.aes = FALSE
                 )
 
+            seq_width_svg <- if (use_label_panel) 7.2 else 6.5
             ggobj <- if (use_label_panel) {
                 label_plot <- analytics_label_panel_plot(label_rows, dark = is_dark, text_size = dens$axis_text_size)
-                label_width <- analytics_label_panel_width(label_rows)
+                label_width <- analytics_label_panel_width(label_rows, text_size = dens$axis_text_size, main_width = 4.5, width_svg = seq_width_svg)
                 analytics_compose_with_label_panel(label_plot, p, label_width, 4.5)
             } else {
                 p
@@ -34630,10 +34436,10 @@
 
             safe_girafe(
                 ggobj = ggobj,
-                width_svg = 8.4,
+                width_svg = seq_width_svg,
                 height_svg = analytics_svg_height(
                     n_genes,
-                    min_h = 2.45, max_h = dens$max_h, base = 1.3, per_item = dens$per_item
+                    min_h = 2.55, max_h = dens$max_h, base = 1.4, per_item = dens$per_item
                 ),
                 transport_label = paste0(mode, "_sequence_composition"),
                 bg = if (is_dark) "#1A2B3C" else "#FFFFFF",
@@ -34791,12 +34597,12 @@
                     panel.grid.minor = ggplot2::element_blank(),
                     axis.text.y = if (use_label_panel) ggplot2::element_blank() else ggplot2::element_text(size = dens$axis_text_size, hjust = 1),
                     axis.ticks.y = ggplot2::element_blank(),
-                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, -16) else ggplot2::margin(6, 8, 6, 8)
+                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, 2) else ggplot2::margin(6, 8, 6, 8)
                 )
 
             ggobj <- if (use_label_panel) {
                 label_plot <- analytics_label_panel_plot(label_rows, dark = is_dark, text_size = dens$axis_text_size)
-                label_width <- analytics_label_panel_width(label_rows)
+                label_width <- analytics_label_panel_width(label_rows, text_size = dens$axis_text_size, main_width = 4.9, width_svg = 9.8)
                 analytics_compose_with_label_panel(label_plot, p, label_width, 4.9)
             } else {
                 p
@@ -35005,12 +34811,12 @@
                 ggplot2::theme(
                     axis.text.y = if (use_label_panel) ggplot2::element_blank() else ggplot2::element_text(size = dens$axis_text_size, hjust = 1),
                     axis.ticks.y = ggplot2::element_blank(),
-                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, -16) else ggplot2::margin(6, 8, 6, 8)
+                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, 2) else ggplot2::margin(6, 8, 6, 8)
                 )
 
             ggobj <- if (use_label_panel) {
                 label_plot <- analytics_label_panel_plot(label_rows, dark = is_dark, text_size = dens$axis_text_size)
-                label_width <- analytics_label_panel_width(label_rows)
+                label_width <- analytics_label_panel_width(label_rows, text_size = dens$axis_text_size, main_width = 4.7, width_svg = 9.4)
                 analytics_compose_with_label_panel(label_plot, p, label_width, 4.7)
             } else {
                 p
@@ -35221,12 +35027,12 @@
                 ggplot2::theme(
                     axis.text.y = if (use_label_panel) ggplot2::element_blank() else ggplot2::element_text(size = dens$axis_text_size, hjust = 1),
                     axis.ticks.y = ggplot2::element_blank(),
-                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, -16) else ggplot2::margin(6, 8, 6, 8)
+                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, 2) else ggplot2::margin(6, 8, 6, 8)
                 )
 
             ggobj <- if (use_label_panel) {
                 label_plot <- analytics_label_panel_plot(label_rows, dark = is_dark, text_size = dens$axis_text_size)
-                label_width <- analytics_label_panel_width(label_rows)
+                label_width <- analytics_label_panel_width(label_rows, text_size = dens$axis_text_size, main_width = 4.7, width_svg = 9.4)
                 analytics_compose_with_label_panel(label_plot, p, label_width, 4.7)
             } else {
                 p
@@ -36957,9 +36763,18 @@
     })
 
     observe({
-        ids_chr <- as.character(activePlotIdsOrthologous() %||% integer(0))
-        ids_chr <- ids_chr[nzchar(ids_chr)]
-        keep_ids <- unique(c(ids_chr, get_active_orthologous_copy_ids(ids_chr)))
+        # Mirror homologous: downloads are only reachable through cards present
+        # in the DOM (admitted primary cards and hydrated isoform cards), avoiding
+        # registering ~5 handlers per collapsed transcript on every search.
+        sorted_ids <- as.character(sortedPlotIdsOrthologous() %||% integer(0))
+        inserted_ids <- as.character(orthoInsertedCardIds() %||% character(0))
+        ids_chr <- intersect(sorted_ids[nzchar(sorted_ids)], inserted_ids[nzchar(inserted_ids)])
+        hydrated_isoform_ids <- as.character(orthoHydratedIsoformIds() %||% character(0))
+        keep_ids <- unique(c(
+            ids_chr,
+            hydrated_isoform_ids[nzchar(hydrated_isoform_ids)],
+            get_active_orthologous_copy_ids(ids_chr)
+        ))
         bound_now <- as.character(isolate(orthoDownloadOutputsBound()) %||% character(0))
         remove_ids <- setdiff(bound_now, keep_ids)
         add_ids <- setdiff(keep_ids, bound_now)
@@ -38208,7 +38023,7 @@
                     return(promises::promise_resolve(list(missing = character(0), pip_runs = list(), multipip_prepared = TRUE)))
                 }
 
-                return(promises::promise_all(.list = jobs) %...>% (work_view_guard(function(states) {
+                return(promises::promise_all(.list = jobs) %...>% (session_guard(function(states) {
                     states <- as.list(states %||% list())
                     missing_async <- character(0)
                     completed_for_report_async <- list()

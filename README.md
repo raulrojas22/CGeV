@@ -32,12 +32,16 @@ publication-ready export in one web and desktop interface.
 
 ## Run locally with Docker
 
-Requirements: Git, Docker Engine 24+ and Docker Compose v2.
+Use Git, Docker Engine 24+ and Docker Compose 2.24.0 or later. The dependency image
+targets `linux/amd64`. On an ARM host, use Docker with amd64 emulation enabled.
+The Git checkout contains dataset registries. To test a search, prepare
+at least one reference dataset, such as the [rice example](docs/DATA_AVAILABILITY.md#run-the-rice-example-with-docker).
 
 ```bash
 git clone https://github.com/raulrojas22/CGeV.git
 cd CGeV
 cp .env.example .env
+export DOCKER_DEFAULT_PLATFORM=linux/amd64
 docker build -f deploy/docker/Dockerfile.dependencies -t cgv-deps:1.0.0 .
 docker compose build
 docker compose up -d
@@ -46,7 +50,8 @@ docker compose up -d
 The dependency image is built separately because it contains the R,
 Bioconductor, browser, and native-tool environment shared by deployments.
 
-Open `http://localhost:3838`. Stop the service with:
+Open `http://localhost:3838`. The service is ready when
+`http://localhost:3838/healthz.txt` returns `ok`. Stop it with:
 
 ```bash
 docker compose down

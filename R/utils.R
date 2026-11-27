@@ -812,7 +812,6 @@ resolve_genome_fasta <- function(det_info = NULL, uploaded_fasta_path = NULL, ge
 
 # --- 3. CACHÉ Y PARSEO DE GFF ---
 
-.sequence_file_state <- new.env(parent = emptyenv())
 .fasta_header_cache <- new.env(parent = emptyenv())
 .fasta_seqnames_cache <- new.env(parent = emptyenv())
 .fasta_resolved_seqname_cache <- new.env(parent = emptyenv())
@@ -3114,6 +3113,34 @@ choose_lookup_display_gene_name <- function(res_obj, query_candidates = characte
     best
 }
 
+format_resolved_gene_label <- function(lookup, query, lookup_query = query, local_alias_terms = NULL) {
+    query <- normalize_lookup_alias(query)
+    matched_name <- normalize_lookup_alias(lookup$matched_gene_name)
+    matched_id <- normalize_lookup_alias(lookup$matched_gene_id)
+    if (!nzchar(matched_name)) matched_name <- matched_id
+    if (!nzchar(matched_name)) {
+        display_name <- normalize_lookup_alias(lookup$display_gene_name)
+        return(if (nzchar(display_name)) display_name else query)
+    }
+
+    query_key <- tolower(query)
+    matched_key <- tolower(matched_name)
+    if (!nzchar(query) || identical(query_key, matched_key)) return(matched_name)
+    if (identical(query_key, tolower(matched_id)) &&
+        identical(sub("^gene[:_-]", "", query_key), matched_key)) {
+        return(matched_name)
+    }
+
+    alias_resolved_for_query <- identical(query_key, tolower(normalize_lookup_alias(lookup_query))) &&
+        nzchar(normalize_lookup_alias(lookup$best_alias_used))
+    if (alias_resolved_for_query || query_key %in% collect_result_identity_tokens(lookup) ||
+        query_key %in% tolower(as.character(local_alias_terms$query_term_original))) {
+        return(paste0(query, " -> ", matched_name))
+    }
+
+    matched_name
+}
+
 lookup_result_name_penalty <- function(res_obj) {
     nm <- tolower(trimws(as.character(res_obj$matched_gene_name %||% "")))
     if (!nzchar(nm)) {
@@ -4160,7 +4187,7 @@ collapse_partial_gene_suggestions_by_locus <- function(df, query = "") {
 
         all_names <- unique(trimws(as.character(rows$gene_name %||% "")))
         all_names <- all_names[nzchar(all_names)]
-        aliases <- all_names[normalize_partial_gene_query(all_names) != normalize_partial_gene_query(best$gene_name[[1L]])]
+        aliases <- all_names[tolower(all_names) != tolower(best$gene_name[[1L]])]
         best$alias_names <- paste(aliases, collapse = " | ")
         ids <- unique(trimws(as.character(rows$local_gene_id %||% "")))
         ids <- ids[nzchar(ids)]
@@ -4339,10 +4366,11 @@ find_partial_gene_suggestions_in_index <- function(file_path, query, file_label 
 
 find_partial_gene_alias_suggestions_sqlite <- function(annotation_paths, query, file_labels = NULL,
                                                        det_list = NULL, max_per_file = 20L,
-                                                       min_query_chars = 2L, base_dir = ".") {
+                                                       min_query_chars = 2L, base_dir = ".", preserve_locus_terms = FALSE) {
     if (!exists("load_alias_index_sqlite", mode = "function") || !requireNamespace("DBI", quietly = TRUE)) {
         return(empty_partial_gene_suggestions_df())
     }
+    term_key <- if (isTRUE(preserve_locus_terms)) tolower else normalize_partial_gene_query
     q_comp <- normalize_partial_gene_query(query)
     min_query_chars <- suppressWarnings(as.integer(min_query_chars %||% 2L))
     if (!is.finite(min_query_chars) || is.na(min_query_chars) || min_query_chars < 1L) min_query_chars <- 2L
@@ -4404,7 +4432,7 @@ find_partial_gene_alias_suggestions_sqlite <- function(annotation_paths, query, 
         alias_rows <- rbind(prefix_rows, contains_rows)
         if (nrow(alias_rows) > 0L) {
             alias_key <- paste(
-                normalize_partial_gene_query(alias_rows$query_term_original),
+                term_key(alias_rows$query_term_original),
                 trimws(as.character(alias_rows$local_gene_id %||% "")),
                 trimws(as.character(alias_rows$local_symbol %||% "")),
                 sep = "\r"
@@ -4474,7 +4502,7 @@ find_partial_gene_alias_suggestions_sqlite <- function(annotation_paths, query, 
             requires_confirmation = requires_confirmation,
             stringsAsFactors = FALSE
         )
-        out$key <- normalize_partial_gene_query(out$gene_name)
+        out$key <- if (isTRUE(preserve_locus_terms)) paste(tolower(out$gene_name), out$local_gene_id, sep = "\r") else normalize_partial_gene_query(out$gene_name)
         out$display_preference <- ifelse(grepl("\\.", out$gene_name), 1L, 0L)
         out <- out[order(-out$score, -out$display_preference, nchar(out$gene_name), tolower(out$gene_name)), , drop = FALSE]
         out <- out[!duplicated(out$key), , drop = FALSE]
@@ -4496,7 +4524,7 @@ find_deterministic_partial_gene_suggestions <- function(annotation_paths, query,
                                                         min_shared_organisms = 1L,
                                                         source_label_preview = 4L,
                                                         include_alias_sql = TRUE,
-                                                        base_dir = ".") {
+                                                        base_dir = ".", preserve_locus_terms = FALSE) {
     q_comp <- normalize_partial_gene_query(query)
     min_query_chars <- suppressWarnings(as.integer(min_query_chars %||% 2L))
     if (!is.finite(min_query_chars) || is.na(min_query_chars) || min_query_chars < 1L) min_query_chars <- 2L
@@ -4523,7 +4551,7 @@ find_deterministic_partial_gene_suggestions <- function(annotation_paths, query,
         if (length(rows) == 0L) return(empty_out())
         rows <- lapply(rows, normalize_partial_gene_suggestions_df)
         all_rows <- do.call(rbind, rows)
-        all_rows$gene_key <- normalize_partial_gene_query(all_rows$gene_name)
+        all_rows$gene_key <- if (isTRUE(preserve_locus_terms)) tolower(all_rows$gene_name) else normalize_partial_gene_query(all_rows$gene_name)
         all_rows$aggregation_key <- all_rows$gene_key
         local_ids <- trimws(as.character(all_rows$local_gene_id %||% ""))
         file_keys <- trimws(as.character(all_rows$file_label %||% ""))
@@ -4612,6 +4640,7 @@ find_deterministic_partial_gene_suggestions <- function(annotation_paths, query,
             det_list = det_list,
             max_per_file = max_per_file,
             min_query_chars = min_query_chars,
+            preserve_locus_terms = preserve_locus_terms,
             base_dir = base_dir
         )))
     }
@@ -5360,6 +5389,71 @@ normalize_chr_id <- function(x) {
 
 .gff_chr_name_map_cache <- new.env(parent = emptyenv())
 
+extract_chromosome_label_from_region_line <- function(ln) {
+    if (is.null(ln) || length(ln) == 0L || is.na(ln) || !nzchar(ln)) {
+        return(NULL)
+    }
+    tok <- strsplit(as.character(ln[[1L]]), "\t", fixed = TRUE)[[1L]]
+    if (length(tok) < 9L || !identical(tolower(trimws(tok[3L])), "region")) {
+        return(NULL)
+    }
+    chr_id <- trimws(tok[1L])
+    attrs <- tok[9L]
+    if (!nzchar(chr_id) || !nzchar(attrs)) {
+        return(NULL)
+    }
+    invalid_vals <- c("", "unknown", "un", "na", "none", ".")
+
+    # Prefer explicit chromosome=* attribute from GFF3 region declarations
+    m_chr <- stringr::str_match(attrs, "(?:^|;)chromosome=([^;]+)")[, 2L]
+    if (!is.na(m_chr)) {
+        val <- trimws(m_chr)
+        if (!tolower(val) %in% invalid_vals) {
+            return(list(chr_id = chr_id, label = val))
+        }
+    }
+
+    # Fall back to short Name=* attribute when chromosome=* is absent
+    m_name <- stringr::str_match(attrs, "(?:^|;)Name=([^;]+)")[, 2L]
+    if (!is.na(m_name)) {
+        val <- trimws(m_name)
+        if (!tolower(val) %in% invalid_vals && !identical(val, chr_id) &&
+            (nchar(val) <= 5L || grepl("^[0-9]+$", val))) {
+            return(list(chr_id = chr_id, label = val))
+        }
+    }
+
+    NULL
+}
+
+lookup_tabix_chromosome_label <- function(annotation_file_path, chr_id) {
+    chr_id <- trimws(as.character(chr_id %||% ""))
+    if (!nzchar(chr_id) || !is_tabix_annotation_file(annotation_file_path)) {
+        return(NULL)
+    }
+    if (!requireNamespace("Rsamtools", quietly = TRUE) ||
+        !requireNamespace("GenomicRanges", quietly = TRUE) ||
+        !requireNamespace("IRanges", quietly = TRUE)) {
+        return(NULL)
+    }
+    lines <- suppressWarnings(tryCatch({
+        tbx <- Rsamtools::TabixFile(annotation_file_path)
+        gr <- GenomicRanges::GRanges(chr_id, IRanges::IRanges(1L, 1L))
+        res <- Rsamtools::scanTabix(tbx, param = gr)
+        if (length(res) > 0L) as.character(res[[1L]]) else character(0)
+    }, error = function(e) character(0)))
+    if (length(lines) == 0L) {
+        return(NULL)
+    }
+    for (ln in lines) {
+        parsed <- extract_chromosome_label_from_region_line(ln)
+        if (!is.null(parsed) && identical(parsed$chr_id, chr_id) && nzchar(parsed$label)) {
+            return(parsed$label)
+        }
+    }
+    NULL
+}
+
 get_chromosome_name_map <- function(annotation_file_path) {
     if (is.null(annotation_file_path) || !nzchar(annotation_file_path) || !file.exists(annotation_file_path)) {
         return(list())
@@ -5372,7 +5466,7 @@ get_chromosome_name_map <- function(annotation_file_path) {
 
     name_map <- list()
 
-    # Read the top of the GFF where region declarations are typically located
+    # Read the top of the GFF where initial region declarations are typically located
     tryCatch(
         {
             con <- if (grepl("\\.gz$", annotation_file_path)) gzfile(annotation_file_path, "r") else file(annotation_file_path, "r")
@@ -5382,27 +5476,9 @@ get_chromosome_name_map <- function(annotation_file_path) {
             region_lines <- grep("\\tregion\\t", lines, value = TRUE, ignore.case = TRUE)
             if (length(region_lines) > 0) {
                 for (ln in region_lines) {
-                    tok <- strsplit(ln, "\\t")[[1]]
-                    if (length(tok) < 9) next
-                    chr_id <- trimws(tok[1])
-                    attrs <- tok[9]
-
-                    # Check for chromosome=*
-                    m_chr <- stringr::str_match(attrs, "(?:^|;)chromosome=([^;]+)")[, 2]
-                    if (!is.na(m_chr) && nzchar(trimws(m_chr))) {
-                        name_map[[chr_id]] <- paste("Chr", trimws(m_chr))
-                        next
-                    }
-
-                    # Check for Name=*
-                    m_name <- stringr::str_match(attrs, "(?:^|;)Name=([^;]+)")[, 2]
-                    if (!is.na(m_name) && nzchar(trimws(m_name))) {
-                        val <- trimws(m_name)
-                        # Exclude non-chromosomal names like Pltd, MT, etc if they don't look intuitive
-                        # Although user might like MT or Pltd. Let's just use it if it's short.
-                        if (nchar(val) <= 5 || grepl("^[0-9]+$", val)) {
-                            name_map[[chr_id]] <- if (grepl("^[0-9]+$", val)) paste("Chr", val) else val
-                        }
+                    parsed <- extract_chromosome_label_from_region_line(ln)
+                    if (!is.null(parsed) && nzchar(parsed$label)) {
+                        name_map[[parsed$chr_id]] <- parsed$label
                     }
                 }
             }
@@ -5450,26 +5526,23 @@ get_short_chromosome_name <- function(chr_id, annotation_file_path, use_report_m
             rp <- get_assembly_report_path_for_annotation(annotation_file_path, base_dir = ".")
         }
         if (nzchar(rp) && file.exists(rp)) {
-            rep_key <- normalizePath(rp, winslash = "/", mustWork = FALSE)
-            if (exists(rep_key, envir = .assembly_report_cache, inherits = FALSE)) {
-                rep_info <- get(rep_key, envir = .assembly_report_cache, inherits = FALSE)
-                rep_map <- rep_info$chr_map
-                if (is.list(rep_map) && length(rep_map) > 0) {
-                    lookup_keys <- unique(c(
-                        tolower(trimws(chr_id)),
-                        tolower(trimws(sub("\\.\\d+$", "", chr_id))),
-                        normalize_chr_id(chr_id)
-                    ))
-                    for (kk in lookup_keys) {
-                        if (!nzchar(kk)) next
-                        hit <- rep_map[[kk]]
-                        if (!is.null(hit)) {
-                            hit_txt <- trimws(as.character(hit %||% ""))
-                            if (nzchar(hit_txt)) {
-                                resolved_chr <- hit_txt
-                                cache_env_set(short_chr_cache, cache_key, resolved_chr, max_size = 12000L)
-                                return(resolved_chr)
-                            }
+            rep_info <- tryCatch(parse_assembly_report_file(rp), error = function(e) NULL)
+            rep_map <- if (is.list(rep_info)) rep_info$chr_map else NULL
+            if (is.list(rep_map) && length(rep_map) > 0) {
+                lookup_keys <- unique(c(
+                    tolower(trimws(chr_id)),
+                    tolower(trimws(sub("\\.\\d+$", "", chr_id))),
+                    normalize_chr_id(chr_id)
+                ))
+                for (kk in lookup_keys) {
+                    if (!nzchar(kk)) next
+                    hit <- rep_map[[kk]]
+                    if (!is.null(hit)) {
+                        hit_txt <- trimws(as.character(hit %||% ""))
+                        if (nzchar(hit_txt)) {
+                            resolved_chr <- hit_txt
+                            cache_env_set(short_chr_cache, cache_key, resolved_chr, max_size = 12000L)
+                            return(resolved_chr)
                         }
                     }
                 }
@@ -5489,14 +5562,20 @@ get_short_chromosome_name <- function(chr_id, annotation_file_path, use_report_m
         return(resolved_chr)
     }
 
-    # Simple regex fallback if mapping not found, but it has NC_ format
-    if (grepl("^NC_0+(\\d+)\\.\\d+$", chr_id)) {
-        num <- sub("^NC_0+(\\d+)\\.\\d+$", "\\1", chr_id)
-        resolved_chr <- paste("Chr", num)
+    # For tabix-indexed GFFs whose region lines appear beyond the first 2,000 lines,
+    # query the targeted chromosome's region declaration at position 1.
+    tabix_hit <- lookup_tabix_chromosome_label(annotation_file_path, chr_id)
+    if (!is.null(tabix_hit) && nzchar(tabix_hit)) {
+        name_map[[chr_id]] <- tabix_hit
+        if (nzchar(chr_map_key)) {
+            assign(chr_map_key, name_map, envir = .gff_chr_name_map_cache)
+        }
+        resolved_chr <- tabix_hit
         cache_env_set(short_chr_cache, cache_key, resolved_chr, max_size = 12000L)
         return(resolved_chr)
     }
 
+    # Keep the full accession when no annotated chromosome name is available.
     cache_env_set(short_chr_cache, cache_key, resolved_chr, max_size = 12000L)
     return(resolved_chr)
 }
@@ -5992,7 +6071,7 @@ lastz_disk_cache_get <- function(cache_key,
         return(NULL)
     }
     if (isTRUE(touch)) try(suppressWarnings(Sys.setFileTime(path, Sys.time())), silent = TRUE)
-    payload$result
+    rebind_lastz_alignment_result(payload$result, reference_ctx = reference_ctx, query_ctx = query_ctx)
 }
 
 lastz_disk_cache_set <- function(cache_key,
@@ -6230,19 +6309,6 @@ parse_lastz_cigarx_segments <- function(df_blocks,
         width <- end_bp - start_bp + 1L
         if (!is.finite(width) || width < 1L) NA_integer_ else as.integer(width)
     }
-    parse_ops <- function(cigar_txt) {
-        cigar_txt <- toupper(gsub("\\s+", "", trimws(as.character(cigar_txt %||% ""))))
-        if (!nzchar(cigar_txt)) return(NULL)
-        match_obj <- gregexpr("[0-9]*[=XID]", cigar_txt, perl = TRUE)[[1L]]
-        if (length(match_obj) == 0L || identical(match_obj[[1L]], -1L)) return(NULL)
-        tokens <- regmatches(cigar_txt, list(match_obj))[[1L]]
-        if (!identical(paste(tokens, collapse = ""), cigar_txt)) return(NULL)
-        ops <- substring(tokens, nchar(tokens), nchar(tokens))
-        len_txt <- substring(tokens, 1L, pmax(0L, nchar(tokens) - 1L))
-        lens <- suppressWarnings(as.integer(ifelse(nzchar(len_txt), len_txt, "1")))
-        if (any(!is.finite(lens)) || any(lens < 1L)) return(NULL)
-        data.frame(op = ops, len = lens, stringsAsFactors = FALSE)
-    }
 
     ref_window_start <- suppressWarnings(as.integer((reference_ctx %||% list())$window_start %||% 1L))
     query_window_start <- suppressWarnings(as.integer((query_ctx %||% list())$window_start %||% 1L))
@@ -6250,110 +6316,170 @@ parse_lastz_cigarx_segments <- function(df_blocks,
     if (!is.finite(query_window_start)) query_window_start <- 1L
     ref_width <- ctx_width(reference_ctx)
     qry_width <- ctx_width(query_ctx)
-    out_rows <- list()
 
-    for (alignment_idx in seq_len(nrow(df_blocks))) {
-        block <- df_blocks[alignment_idx, , drop = FALSE]
-        ops <- parse_ops(block$cigarx[[1L]])
-        if (!is.data.frame(ops) || nrow(ops) == 0L) next
+    ref_plot_id_val <- as.character((reference_ctx %||% list())$plot_id %||% "")
+    query_plot_id_val <- as.character((query_ctx %||% list())$plot_id %||% "")
+    ref_seqid_val <- as.character((reference_ctx %||% list())$seqid %||% "")
+    query_seqid_val <- as.character((query_ctx %||% list())$seqid %||% "")
 
-        ref_cursor <- suppressWarnings(as.integer(block$start1[[1L]]))
-        qry_low <- suppressWarnings(as.integer(min(block$start2_pos[[1L]], block$end2_pos[[1L]], na.rm = TRUE)))
-        qry_high <- suppressWarnings(as.integer(max(block$start2_pos[[1L]], block$end2_pos[[1L]], na.rm = TRUE)))
-        strand_txt <- if (identical(trimws(as.character(block$strand2[[1L]] %||% "+")), "-")) "-" else "+"
-        qry_direction <- if (identical(strand_txt, "-")) -1L else 1L
-        qry_cursor <- if (identical(strand_txt, "-")) qry_high else qry_low
-        if (!all(is.finite(c(ref_cursor, qry_cursor)))) next
-
-        segment_rank <- 0L
-        segment_ref_start <- NA_integer_
-        segment_qry_path_start <- NA_integer_
-        segment_matches <- 0L
-        segment_mismatches <- 0L
-
-        flush_segment <- function() {
-            segment_bp <- as.integer(segment_matches + segment_mismatches)
-            if (!is.finite(segment_ref_start) || !is.finite(segment_qry_path_start) || segment_bp < 1L) {
-                return(invisible(NULL))
-            }
-            segment_rank <<- segment_rank + 1L
-            ref_local_end <- as.integer(segment_ref_start + segment_bp - 1L)
-            qry_path_end <- as.integer(segment_qry_path_start + qry_direction * (segment_bp - 1L))
-            qry_plus_start <- min(segment_qry_path_start, qry_path_end)
-            qry_plus_end <- max(segment_qry_path_start, qry_path_end)
-            if (identical(strand_txt, "-") && is.finite(qry_width)) {
-                qry_axis_start <- as.integer(qry_width - qry_plus_end + 1L)
-                qry_axis_end <- as.integer(qry_width - qry_plus_start + 1L)
-            } else {
-                qry_axis_start <- as.integer(qry_plus_start)
-                qry_axis_end <- as.integer(qry_plus_end)
-            }
-            identity_pct <- 100 * as.numeric(segment_matches) / as.numeric(segment_bp)
-            out_rows[[length(out_rows) + 1L]] <<- data.frame(
-                ref_plot_id = as.character((reference_ctx %||% list())$plot_id %||% ""),
-                query_plot_id = as.character((query_ctx %||% list())$plot_id %||% ""),
-                ref_seqid = as.character((reference_ctx %||% list())$seqid %||% ""),
-                query_seqid = as.character((query_ctx %||% list())$seqid %||% ""),
-                ref_start = as.numeric(ref_window_start + segment_ref_start - 1L),
-                ref_end = as.numeric(ref_window_start + ref_local_end - 1L),
-                qry_start = as.numeric(query_window_start + qry_plus_start - 1L),
-                qry_end = as.numeric(query_window_start + qry_plus_end - 1L),
-                ref_local_start = as.integer(segment_ref_start),
-                ref_local_end = as.integer(ref_local_end),
-                qry_lav_start = as.integer(qry_axis_start),
-                qry_lav_end = as.integer(qry_axis_end),
-                strand = strand_txt,
-                identity_pct = as.numeric(identity_pct),
-                segment_bp = segment_bp,
-                alignment_id = as.integer(alignment_idx),
-                segment_rank = as.integer(segment_rank),
-                score = suppressWarnings(as.numeric(block$score[[1L]] %||% NA_real_)),
-                ref_width = ref_width,
-                qry_width = qry_width,
-                ref_window_start = as.integer(ref_window_start),
-                query_window_start = as.integer(query_window_start),
-                source_engine = "lastz",
-                source_format = "general-cigarx",
-                stringsAsFactors = FALSE
-            )
-            invisible(NULL)
-        }
-
-        for (op_idx in seq_len(nrow(ops))) {
-            op <- ops$op[[op_idx]]
-            run_len <- ops$len[[op_idx]]
-            if (op %in% c("=", "X")) {
-                if (!is.finite(segment_ref_start)) {
-                    segment_ref_start <- ref_cursor
-                    segment_qry_path_start <- qry_cursor
-                }
-                if (identical(op, "=")) {
-                    segment_matches <- segment_matches + run_len
-                } else {
-                    segment_mismatches <- segment_mismatches + run_len
-                }
-                ref_cursor <- ref_cursor + run_len
-                qry_cursor <- qry_cursor + qry_direction * run_len
-            } else {
-                flush_segment()
-                segment_ref_start <- NA_integer_
-                segment_qry_path_start <- NA_integer_
-                segment_matches <- 0L
-                segment_mismatches <- 0L
-                if (identical(op, "I")) {
-                    qry_cursor <- qry_cursor + qry_direction * run_len
-                } else if (identical(op, "D")) {
-                    ref_cursor <- ref_cursor + run_len
-                }
-            }
-        }
-        flush_segment()
+    n_blocks <- nrow(df_blocks)
+    cigar_vec <- as.character(df_blocks$cigarx %||% rep("", n_blocks))
+    cigar_vec[is.na(cigar_vec)] <- ""
+    cigar_vec <- toupper(gsub("\\s+", "", trimws(cigar_vec)))
+    start1_vec <- suppressWarnings(as.integer(df_blocks$start1))
+    s2_vec <- suppressWarnings(as.integer(df_blocks$start2_pos))
+    e2_vec <- suppressWarnings(as.integer(df_blocks$end2_pos))
+    strand_raw <- if ("strand2" %in% names(df_blocks)) {
+        trimws(as.character(df_blocks$strand2))
+    } else {
+        rep("+", n_blocks)
+    }
+    score_vec <- if ("score" %in% names(df_blocks)) {
+        suppressWarnings(as.numeric(df_blocks$score))
+    } else {
+        rep(NA_real_, n_blocks)
     }
 
-    out_df <- do.call(rbind, out_rows)
-    if (!is.data.frame(out_df) || nrow(out_df) == 0L) {
+    b_ref_local_start <- vector("list", n_blocks)
+    b_ref_local_end <- vector("list", n_blocks)
+    b_qry_plus_start <- vector("list", n_blocks)
+    b_qry_plus_end <- vector("list", n_blocks)
+    b_qry_axis_start <- vector("list", n_blocks)
+    b_qry_axis_end <- vector("list", n_blocks)
+    b_strand <- vector("list", n_blocks)
+    b_identity <- vector("list", n_blocks)
+    b_seg_bp <- vector("list", n_blocks)
+    b_align_id <- vector("list", n_blocks)
+    b_seg_rank <- vector("list", n_blocks)
+    b_score <- vector("list", n_blocks)
+
+    all_matches <- gregexpr("[0-9]*[=XID]", cigar_vec, perl = TRUE)
+    all_tokens <- regmatches(cigar_vec, all_matches)
+
+    for (alignment_idx in seq_len(n_blocks)) {
+        cigar_txt <- cigar_vec[[alignment_idx]]
+        if (!nzchar(cigar_txt)) next
+        tokens <- all_tokens[[alignment_idx]]
+        if (length(tokens) == 0L) next
+        if (!identical(paste(tokens, collapse = ""), cigar_txt)) next
+
+        n_tok <- length(tokens)
+        tok_nchar <- nchar(tokens)
+        ops <- substring(tokens, tok_nchar, tok_nchar)
+        len_txt <- substring(tokens, 1L, tok_nchar - 1L)
+        lens <- suppressWarnings(as.integer(ifelse(nzchar(len_txt), len_txt, "1")))
+        if (any(!is.finite(lens)) || any(lens < 1L)) next
+
+        ref_cursor0 <- start1_vec[[alignment_idx]]
+        s2 <- s2_vec[[alignment_idx]]
+        e2 <- e2_vec[[alignment_idx]]
+        if (!is.finite(ref_cursor0) || (!is.finite(s2) && !is.finite(e2))) next
+        qry_low <- suppressWarnings(as.integer(min(s2, e2, na.rm = TRUE)))
+        qry_high <- suppressWarnings(as.integer(max(s2, e2, na.rm = TRUE)))
+        strand_txt <- if (identical(strand_raw[[alignment_idx]], "-")) "-" else "+"
+        qry_direction <- if (identical(strand_txt, "-")) -1L else 1L
+        qry_cursor0 <- if (identical(strand_txt, "-")) qry_high else qry_low
+        if (!is.finite(qry_cursor0)) next
+
+        is_eq <- ops == "="
+        is_mm <- ops == "X"
+        is_al <- is_eq | is_mm
+        if (!any(is_al)) next
+
+        ref_adv <- ifelse(is_al | ops == "D", lens, 0L)
+        qry_adv <- ifelse(is_al | ops == "I", qry_direction * lens, 0L)
+        ref_before <- ref_cursor0 + c(0L, cumsum(ref_adv)[-n_tok])
+        qry_before <- qry_cursor0 + c(0L, cumsum(qry_adv)[-n_tok])
+
+        grp_all <- cumsum(!is_al)
+        al_idx <- which(is_al)
+        al_grp <- grp_all[al_idx]
+        first_in_grp <- c(TRUE, al_grp[-1L] != al_grp[-length(al_grp)])
+        seg_starts_pos <- al_idx[first_in_grp]
+        n_seg <- length(seg_starts_pos)
+
+        eq_lens <- ifelse(is_eq[al_idx], lens[al_idx], 0L)
+        mm_lens <- ifelse(is_mm[al_idx], lens[al_idx], 0L)
+        seg_ends_pos <- c(which(first_in_grp)[-1L] - 1L, length(al_idx))
+        cs_eq <- cumsum(eq_lens)
+        cs_mm <- cumsum(mm_lens)
+        prev_eq <- c(0L, cs_eq[seg_ends_pos[-n_seg]])
+        prev_mm <- c(0L, cs_mm[seg_ends_pos[-n_seg]])
+        seg_matches <- as.integer(cs_eq[seg_ends_pos] - prev_eq)
+        seg_mismatches <- as.integer(cs_mm[seg_ends_pos] - prev_mm)
+        seg_bp <- as.integer(seg_matches + seg_mismatches)
+
+        keep <- seg_bp >= 1L
+        if (!any(keep)) next
+        seg_starts_pos <- seg_starts_pos[keep]
+        seg_matches <- seg_matches[keep]
+        seg_bp <- seg_bp[keep]
+        n_seg <- length(seg_bp)
+
+        r_start <- as.integer(ref_before[seg_starts_pos])
+        r_end <- as.integer(r_start + seg_bp - 1L)
+        q_path_start <- as.integer(qry_before[seg_starts_pos])
+        q_path_end <- as.integer(q_path_start + qry_direction * (seg_bp - 1L))
+        q_plus_start <- pmin(q_path_start, q_path_end)
+        q_plus_end <- pmax(q_path_start, q_path_end)
+        if (identical(strand_txt, "-") && is.finite(qry_width)) {
+            q_axis_start <- as.integer(qry_width - q_plus_end + 1L)
+            q_axis_end <- as.integer(qry_width - q_plus_start + 1L)
+        } else {
+            q_axis_start <- as.integer(q_plus_start)
+            q_axis_end <- as.integer(q_plus_end)
+        }
+
+        b_ref_local_start[[alignment_idx]] <- r_start
+        b_ref_local_end[[alignment_idx]] <- r_end
+        b_qry_plus_start[[alignment_idx]] <- q_plus_start
+        b_qry_plus_end[[alignment_idx]] <- q_plus_end
+        b_qry_axis_start[[alignment_idx]] <- q_axis_start
+        b_qry_axis_end[[alignment_idx]] <- q_axis_end
+        b_strand[[alignment_idx]] <- rep(strand_txt, n_seg)
+        b_identity[[alignment_idx]] <- 100 * as.numeric(seg_matches) / as.numeric(seg_bp)
+        b_seg_bp[[alignment_idx]] <- seg_bp
+        b_align_id[[alignment_idx]] <- rep(as.integer(alignment_idx), n_seg)
+        b_seg_rank[[alignment_idx]] <- seq_len(n_seg)
+        b_score[[alignment_idx]] <- rep(score_vec[[alignment_idx]], n_seg)
+    }
+
+    r_local_start <- unlist(b_ref_local_start, use.names = FALSE)
+    if (length(r_local_start) == 0L) {
         return(data.frame(stringsAsFactors = FALSE))
     }
+    r_local_end <- unlist(b_ref_local_end, use.names = FALSE)
+    q_plus_start <- unlist(b_qry_plus_start, use.names = FALSE)
+    q_plus_end <- unlist(b_qry_plus_end, use.names = FALSE)
+    n_total <- length(r_local_start)
+
+    out_df <- data.frame(
+        ref_plot_id = rep(ref_plot_id_val, n_total),
+        query_plot_id = rep(query_plot_id_val, n_total),
+        ref_seqid = rep(ref_seqid_val, n_total),
+        query_seqid = rep(query_seqid_val, n_total),
+        ref_start = as.numeric(ref_window_start + r_local_start - 1L),
+        ref_end = as.numeric(ref_window_start + r_local_end - 1L),
+        qry_start = as.numeric(query_window_start + q_plus_start - 1L),
+        qry_end = as.numeric(query_window_start + q_plus_end - 1L),
+        ref_local_start = as.integer(r_local_start),
+        ref_local_end = as.integer(r_local_end),
+        qry_lav_start = as.integer(unlist(b_qry_axis_start, use.names = FALSE)),
+        qry_lav_end = as.integer(unlist(b_qry_axis_end, use.names = FALSE)),
+        strand = unlist(b_strand, use.names = FALSE),
+        identity_pct = unlist(b_identity, use.names = FALSE),
+        segment_bp = as.integer(unlist(b_seg_bp, use.names = FALSE)),
+        alignment_id = as.integer(unlist(b_align_id, use.names = FALSE)),
+        segment_rank = as.integer(unlist(b_seg_rank, use.names = FALSE)),
+        score = unlist(b_score, use.names = FALSE),
+        ref_width = rep(ref_width, n_total),
+        qry_width = rep(qry_width, n_total),
+        ref_window_start = rep(as.integer(ref_window_start), n_total),
+        query_window_start = rep(as.integer(query_window_start), n_total),
+        source_engine = rep("lastz", n_total),
+        source_format = rep("general-cigarx", n_total),
+        stringsAsFactors = FALSE
+    )
     compute_gap_free_segment_identity(extract_gap_free_segments_from_alignment(out_df))
 }
 
@@ -6741,131 +6867,188 @@ prune_reference_overlaps_per_query <- function(df_segments) {
         return(data.frame(stringsAsFactors = FALSE))
     }
 
-    subtract_interval_set <- function(start_bp, end_bp, covered_ranges) {
-        pending <- data.frame(start = start_bp, end = end_bp, stringsAsFactors = FALSE)
-        if (!is.data.frame(covered_ranges) || nrow(covered_ranges) == 0L) {
-            return(pending)
-        }
-        for (ii in seq_len(nrow(covered_ranges))) {
-            if (nrow(pending) == 0L) break
-            cov_s <- covered_ranges$start[[ii]]
-            cov_e <- covered_ranges$end[[ii]]
-            next_pending <- list()
-            for (jj in seq_len(nrow(pending))) {
-                cur_s <- pending$start[[jj]]
-                cur_e <- pending$end[[jj]]
-                if (cov_e < cur_s || cov_s > cur_e) {
-                    next_pending[[length(next_pending) + 1L]] <- data.frame(start = cur_s, end = cur_e, stringsAsFactors = FALSE)
-                } else {
-                    if (cov_s > cur_s) {
-                        next_pending[[length(next_pending) + 1L]] <- data.frame(start = cur_s, end = cov_s - 1L, stringsAsFactors = FALSE)
-                    }
-                    if (cov_e < cur_e) {
-                        next_pending[[length(next_pending) + 1L]] <- data.frame(start = cov_e + 1L, end = cur_e, stringsAsFactors = FALSE)
-                    }
-                }
+    groups <- split(seq_len(nrow(df_segments)), interaction(df_segments$query_plot_id, df_segments$strand, drop = TRUE))
+    piece_row_idx <- vector("list", length(groups))
+    piece_ref_s <- vector("list", length(groups))
+    piece_ref_e <- vector("list", length(groups))
+    piece_pruned <- vector("list", length(groups))
+    g_out <- 0L
+
+    for (g_idx in groups) {
+        df_group <- df_segments[g_idx, , drop = FALSE]
+        ord <- order(
+            -ifelse(is.finite(df_group$identity_pct), df_group$identity_pct, -Inf),
+            -ifelse(is.finite(df_group$score), df_group$score, -Inf),
+            -ifelse(is.finite(df_group$segment_bp), df_group$segment_bp, -Inf),
+            df_group$ref_start,
+            df_group$qry_start
+        )
+        orig_rows <- g_idx[ord]
+        ref_s_vec <- suppressWarnings(as.integer(df_segments$ref_start[orig_rows]))
+        ref_e_vec <- suppressWarnings(as.integer(df_segments$ref_end[orig_rows]))
+        n_g <- length(orig_rows)
+
+        # Maintain sorted, disjoint covered reference intervals [cov_s, cov_e]
+        cov_s <- integer(0)
+        cov_e <- integer(0)
+
+        cap <- max(16L, n_g * 2L)
+        out_r <- integer(cap)
+        out_s <- integer(cap)
+        out_e <- integer(cap)
+        out_p <- logical(cap)
+        k_out <- 0L
+
+        for (ii in seq_len(n_g)) {
+            s <- ref_s_vec[[ii]]
+            e <- ref_e_vec[[ii]]
+            if (!is.finite(s) || !is.finite(e) || e < s) next
+            n_cov <- length(cov_s)
+
+            if (n_cov == 0L) {
+                k_out <- k_out + 1L
+                out_r[[k_out]] <- orig_rows[[ii]]
+                out_s[[k_out]] <- s
+                out_e[[k_out]] <- e
+                out_p[[k_out]] <- FALSE
+                cov_s <- s
+                cov_e <- e
+                next
             }
-            pending <- if (length(next_pending) > 0L) do.call(rbind,  next_pending) else data.frame(start = numeric(0), end = numeric(0))
+
+            i_first <- findInterval(s - 1L, cov_e) + 1L
+            i_last <- findInterval(e, cov_s)
+
+            if (i_first > i_last) {
+                k_out <- k_out + 1L
+                if (k_out > length(out_r)) {
+                    new_cap <- length(out_r) * 2L
+                    length(out_r) <- new_cap; length(out_s) <- new_cap
+                    length(out_e) <- new_cap; length(out_p) <- new_cap
+                }
+                out_r[[k_out]] <- orig_rows[[ii]]
+                out_s[[k_out]] <- s
+                out_e[[k_out]] <- e
+                out_p[[k_out]] <- FALSE
+
+                ins <- i_first
+                merge_left <- (ins > 1L) && (cov_e[[ins - 1L]] >= s - 1L)
+                merge_right <- (ins <= n_cov) && (cov_s[[ins]] <= e + 1L)
+                if (merge_left && merge_right) {
+                    cov_e[[ins - 1L]] <- cov_e[[ins]]
+                    cov_s <- cov_s[-ins]
+                    cov_e <- cov_e[-ins]
+                } else if (merge_left) {
+                    cov_e[[ins - 1L]] <- e
+                } else if (merge_right) {
+                    cov_s[[ins]] <- s
+                } else {
+                    cov_s <- append(cov_s, s, after = ins - 1L)
+                    cov_e <- append(cov_e, e, after = ins - 1L)
+                }
+                next
+            }
+
+            if (i_first == i_last && cov_s[[i_first]] <= s && cov_e[[i_first]] >= e) {
+                next
+            }
+
+            cur <- s
+            for (jj in i_first:i_last) {
+                cs <- cov_s[[jj]]
+                ce <- cov_e[[jj]]
+                if (cs > cur) {
+                    k_out <- k_out + 1L
+                    if (k_out > length(out_r)) {
+                        new_cap <- length(out_r) * 2L
+                        length(out_r) <- new_cap; length(out_s) <- new_cap
+                        length(out_e) <- new_cap; length(out_p) <- new_cap
+                    }
+                    out_r[[k_out]] <- orig_rows[[ii]]
+                    out_s[[k_out]] <- cur
+                    out_e[[k_out]] <- cs - 1L
+                    out_p[[k_out]] <- TRUE
+                }
+                if (ce + 1L > cur) cur <- ce + 1L
+            }
+            if (cur <= e) {
+                k_out <- k_out + 1L
+                if (k_out > length(out_r)) {
+                    new_cap <- length(out_r) * 2L
+                    length(out_r) <- new_cap; length(out_s) <- new_cap
+                    length(out_e) <- new_cap; length(out_p) <- new_cap
+                }
+                out_r[[k_out]] <- orig_rows[[ii]]
+                out_s[[k_out]] <- cur
+                out_e[[k_out]] <- e
+                out_p[[k_out]] <- TRUE
+            }
+
+            new_s <- min(s, cov_s[[i_first]])
+            new_e <- max(e, cov_e[[i_last]])
+            l_idx <- i_first
+            r_idx <- i_last
+            if (l_idx > 1L && cov_e[[l_idx - 1L]] >= new_s - 1L) {
+                l_idx <- l_idx - 1L
+                new_s <- cov_s[[l_idx]]
+            }
+            if (r_idx < n_cov && cov_s[[r_idx + 1L]] <= new_e + 1L) {
+                r_idx <- r_idx + 1L
+                new_e <- cov_e[[r_idx]]
+            }
+            cov_s[[l_idx]] <- new_s
+            cov_e[[l_idx]] <- new_e
+            if (r_idx > l_idx) {
+                drop_idx <- (l_idx + 1L):r_idx
+                cov_s <- cov_s[-drop_idx]
+                cov_e <- cov_e[-drop_idx]
+            }
         }
-        pending
+
+        if (k_out > 0L) {
+            g_out <- g_out + 1L
+            piece_row_idx[[g_out]] <- out_r[seq_len(k_out)]
+            piece_ref_s[[g_out]] <- out_s[seq_len(k_out)]
+            piece_ref_e[[g_out]] <- out_e[seq_len(k_out)]
+            piece_pruned[[g_out]] <- out_p[seq_len(k_out)]
+        }
     }
 
-    split_segment_piece <- function(seg_row, piece_ref_start, piece_ref_end) {
-        delta_start <- as.integer(piece_ref_start - seg_row$ref_start)
-        piece_len <- as.integer(piece_ref_end - piece_ref_start + 1L)
-        piece_qry_lav_start <- as.integer(seg_row$qry_lav_start + delta_start)
-        piece_qry_lav_end <- as.integer(piece_qry_lav_start + piece_len - 1L)
-        if (identical(as.character(seg_row$strand %||% "+"), "-")) {
-            qry_plus_start <- as.integer(seg_row$qry_width - piece_qry_lav_end + 1L)
-            qry_plus_end <- as.integer(seg_row$qry_width - piece_qry_lav_start + 1L)
-        } else {
-            qry_plus_start <- piece_qry_lav_start
-            qry_plus_end <- piece_qry_lav_end
-        }
-        qry_window_start <- suppressWarnings(as.integer(seg_row$query_window_start %||% NA_integer_))
-        seg_row$ref_start <- as.numeric(piece_ref_start)
-        seg_row$ref_end <- as.numeric(piece_ref_end)
-        seg_row$qry_lav_start <- as.integer(piece_qry_lav_start)
-        seg_row$qry_lav_end <- as.integer(piece_qry_lav_end)
-        seg_row$qry_start <- as.numeric(qry_window_start + min(qry_plus_start, qry_plus_end) - 1L)
-        seg_row$qry_end <- as.numeric(qry_window_start + max(qry_plus_start, qry_plus_end) - 1L)
-        seg_row$segment_bp <- as.integer(piece_len)
-        seg_row
-    }
-
-    iranges_ok <- requireNamespace("IRanges", quietly = TRUE)
-    out_rows <- list()
-    out_idx <- 0L
-    split(df_segments, interaction(df_segments$query_plot_id, df_segments$strand, drop = TRUE)) |>
-        lapply(function(df_group) {
-            df_ord <- df_group[order(
-                -ifelse(is.finite(df_group$identity_pct), df_group$identity_pct, -Inf),
-                -ifelse(is.finite(df_group$score), df_group$score, -Inf),
-                -ifelse(is.finite(df_group$segment_bp), df_group$segment_bp, -Inf),
-                df_group$ref_start,
-                df_group$qry_start
-            ), , drop = FALSE]
-            covered <- if (iranges_ok) IRanges::IRanges() else data.frame(start = numeric(0), end = numeric(0), stringsAsFactors = FALSE)
-            for (ii in seq_len(nrow(df_ord))) {
-                seg <- df_ord[ii, , drop = FALSE]
-                uncovered <- if (iranges_ok) {
-                    seg_ir <- IRanges::IRanges(
-                        start = as.integer(seg$ref_start[[1]]),
-                        end = as.integer(seg$ref_end[[1]])
-                    )
-                    uncovered_ir <- suppressWarnings(IRanges::setdiff(seg_ir, covered))
-                    if (length(uncovered_ir) == 0L) {
-                        data.frame(start = numeric(0), end = numeric(0), stringsAsFactors = FALSE)
-                    } else {
-                        data.frame(
-                            start = IRanges::start(uncovered_ir),
-                            end = IRanges::end(uncovered_ir),
-                            stringsAsFactors = FALSE
-                        )
-                    }
-                } else {
-                    subtract_interval_set(
-                        start_bp = as.integer(seg$ref_start[[1]]),
-                        end_bp = as.integer(seg$ref_end[[1]]),
-                        covered_ranges = covered
-                    )
-                }
-                if (!is.data.frame(uncovered) || nrow(uncovered) == 0L) {
-                    next
-                }
-                for (jj in seq_len(nrow(uncovered))) {
-                    piece <- split_segment_piece(seg, uncovered$start[[jj]], uncovered$end[[jj]])
-                    piece$is_pruned <- as.logical(
-                        uncovered$start[[jj]] != as.integer(seg$ref_start[[1]]) ||
-                            uncovered$end[[jj]] != as.integer(seg$ref_end[[1]])
-                    )
-                    out_idx <<- out_idx + 1L
-                    out_rows[[out_idx]] <<- piece
-                }
-                if (iranges_ok) {
-                    covered <- suppressWarnings(IRanges::reduce(c(
-                        covered,
-                        IRanges::IRanges(start = uncovered$start, end = uncovered$end)
-                    )))
-                } else {
-                    covered <- rbind(
-                        covered,
-                        data.frame(
-                            start = uncovered$start,
-                            end = uncovered$end,
-                            stringsAsFactors = FALSE
-                        )
-                    )
-                    covered <- covered[order(covered$start, covered$end), , drop = FALSE]
-                }
-            }
-            NULL
-        })
-
-    out_df <- do.call(rbind,  out_rows)
-    if (!is.data.frame(out_df) || nrow(out_df) == 0L) {
+    if (g_out == 0L) {
         return(data.frame(stringsAsFactors = FALSE))
     }
+    all_rows <- unlist(piece_row_idx[seq_len(g_out)], use.names = FALSE)
+    if (length(all_rows) == 0L) {
+        return(data.frame(stringsAsFactors = FALSE))
+    }
+    p_ref_s <- unlist(piece_ref_s[seq_len(g_out)], use.names = FALSE)
+    p_ref_e <- unlist(piece_ref_e[seq_len(g_out)], use.names = FALSE)
+    p_pruned <- unlist(piece_pruned[seq_len(g_out)], use.names = FALSE)
+
+    out_df <- df_segments[all_rows, , drop = FALSE]
+    delta_start <- as.integer(p_ref_s - out_df$ref_start)
+    piece_len <- as.integer(p_ref_e - p_ref_s + 1L)
+    piece_qry_lav_start <- as.integer(out_df$qry_lav_start + delta_start)
+    piece_qry_lav_end <- as.integer(piece_qry_lav_start + piece_len - 1L)
+    strand_col <- if ("strand" %in% names(out_df)) as.character(out_df$strand) else rep("+", nrow(out_df))
+    is_minus <- !is.na(strand_col) & strand_col == "-"
+    qry_plus_start <- ifelse(is_minus, as.integer(out_df$qry_width - piece_qry_lav_end + 1L), piece_qry_lav_start)
+    qry_plus_end <- ifelse(is_minus, as.integer(out_df$qry_width - piece_qry_lav_start + 1L), piece_qry_lav_end)
+    qry_window_start <- if ("query_window_start" %in% names(out_df)) {
+        suppressWarnings(as.integer(out_df$query_window_start))
+    } else {
+        rep(NA_integer_, nrow(out_df))
+    }
+
+    out_df$ref_start <- as.numeric(p_ref_s)
+    out_df$ref_end <- as.numeric(p_ref_e)
+    out_df$qry_lav_start <- as.integer(piece_qry_lav_start)
+    out_df$qry_lav_end <- as.integer(piece_qry_lav_end)
+    out_df$qry_start <- as.numeric(qry_window_start + pmin(qry_plus_start, qry_plus_end) - 1L)
+    out_df$qry_end <- as.numeric(qry_window_start + pmax(qry_plus_start, qry_plus_end) - 1L)
+    out_df$segment_bp <- as.integer(piece_len)
+    out_df$is_pruned <- as.logical(p_pruned)
+
     out_df[order(out_df$query_plot_id, out_df$strand, out_df$ref_start, out_df$qry_start), , drop = FALSE]
 }
 
@@ -7200,184 +7383,205 @@ run_cached_canonical_lastz <- function(cache_key,
     result
 }
 
-# --- 4. FASTA Y SECUENCIAS ---
-
-# Sequence identities are numeric, so timestamp precision is never lost to
-# formatting. One stat call covers the source and its FASTA index companions.
-sequence_file_identity <- function(path) {
-    raw <- as.character(path %||% "")[1L]
-    if (is.na(raw) || !nzchar(raw)) return(NULL)
-    p <- normalizePath(raw, winslash = "/", mustWork = FALSE)
-    if (!startsWith(p, "/") && !grepl("^[A-Za-z]:", p)) {
-        p <- file.path(normalizePath(dirname(p), winslash = "/", mustWork = FALSE), basename(p))
+rebind_lastz_alignment_result <- function(result, reference_ctx = NULL, query_ctx = NULL) {
+    if (!is.list(result)) {
+        return(result)
     }
-    paths <- c(p, paste0(p, ".fai"), paste0(p, ".gzi"))
-    fi <- file.info(paths)
-    number <- function(x) { x <- as.numeric(x); x[is.na(x)] <- NA_real_; x }
-    list(path = p, size = number(fi$size), mtime = number(fi$mtime),
-         ctime = number(fi$ctime), valid = !is.na(fi$size[1L]) && !isTRUE(fi$isdir[1L]))
-}
-
-sequence_cache_purge <- function(path) {
-    caches <- list(.seq_extract_cache, .spliced_seq_cache, .fasta_fallback_seq_cache,
-                   .fasta_header_cache, .fasta_seqnames_cache, .fasta_resolved_seqname_cache,
-                   .fafile_handle_cache, .twobit_seqinfo_cache, .twobit_handle_cache,
-                   .twobit_native_index_cache, .transcript_composition_cache)
-    for (env in caches) {
-        keys <- cache_env_entry_keys(env)
-        keys <- keys[keys == path | startsWith(keys, paste0(path, "::")) |
-                     startsWith(keys, paste0(path, "||"))]
-        for (key in keys) cache_env_drop(env, key)
+    ref_pid <- trimws(as.character((reference_ctx %||% list())$plot_id %||% ""))
+    qry_pid <- trimws(as.character((query_ctx %||% list())$plot_id %||% ""))
+    format_fasta_record_name <- function(prefix, pid, fallback) {
+        raw_name <- paste0(prefix, sanitize_cache_key(if (nzchar(pid)) pid else fallback))
+        record_txt <- trimws(gsub("[^A-Za-z0-9._:-]+", "_", as.character(raw_name %||% "sequence")))
+        if (!nzchar(record_txt)) "sequence" else record_txt
     }
-    invisible(NULL)
-}
-
-# Metadata cannot establish companion provenance (an old index can be copied
-# with fresh timestamps). On identity transitions only, rebuild private indexes
-# from the current source and compare their complete layout/block maps. This
-# streams the source once, does not hash bases or modify published companions,
-# and keeps memory bounded by index comparison chunks. Failure means fallback.
-sequence_fasta_companions_compatible <- function(path, fai_exists, gzi_exists) {
-    if (!requireNamespace("Rsamtools", quietly = TRUE)) return(FALSE)
-    scratch <- tempfile("cgev-fasta-index-")
-    if (!dir.create(scratch)) return(FALSE)
-    on.exit(unlink(scratch, recursive = TRUE), add = TRUE)
-    candidate <- file.path(scratch, basename(path))
-    tryCatch(suppressWarnings({
-        # A private symlink avoids copying a potentially multi-GB source. On
-        # platforms that cannot create it, fail closed to streaming extraction.
-        if (!file.symlink(path, candidate)) return(FALSE)
-        Rsamtools::indexFa(candidate)
-        same_bytes <- function(a, b) {
-            if (!file.exists(a) || !file.exists(b)) return(FALSE)
-            x <- file(a, "rb"); on.exit(close(x), add = TRUE)
-            y <- file(b, "rb"); on.exit(close(y), add = TRUE)
-            repeat {
-                left <- readBin(x, "raw", n = 65536L)
-                right <- readBin(y, "raw", n = 65536L)
-                if (!identical(left, right)) return(FALSE)
-                if (!length(left)) return(TRUE)
+    if (is.data.frame(result$blocks) && nrow(result$blocks) > 0L) {
+        n_blocks <- nrow(result$blocks)
+        if (nzchar(ref_pid)) {
+            if ("ref_plot_id" %in% names(result$blocks)) {
+                result$blocks$ref_plot_id <- rep(ref_pid, n_blocks)
+            }
+            if ("name1" %in% names(result$blocks)) {
+                result$blocks$name1 <- rep(format_fasta_record_name("ref_", ref_pid, "reference"), n_blocks)
             }
         }
-        fai_ok <- !fai_exists || same_bytes(paste0(path, ".fai"), paste0(candidate, ".fai"))
-        # A compressed source with a published .fai also needs its current .gzi.
-        needs_gzi <- file.exists(paste0(candidate, ".gzi"))
-        gzi_ok <- if (gzi_exists) same_bytes(paste0(path, ".gzi"), paste0(candidate, ".gzi")) else !needs_gzi
-        isTRUE(fai_ok && gzi_ok)
-    }), error = function(e) FALSE)
-}
-
-sequence_cache_validate <- function(path) {
-    id <- sequence_file_identity(path)
-    if (is.null(id)) return(NULL)
-    previous <- get0(id$path, .sequence_file_state, inherits = FALSE)
-    if (is.null(previous) || !identical(previous$identity, id)) {
-        # Also distrust imported memo tables for which this runtime has no
-        # provenance. No session or worker broadcast is needed.
-        sequence_cache_purge(id$path)
-        source_changed <- !is.null(previous) &&
-            !identical(lapply(previous$identity[c("size", "mtime", "ctime")], `[`, 1L),
-                       lapply(id[c("size", "mtime", "ctime")], `[`, 1L))
-        companion_unchanged <- function(i) !is.null(previous) &&
-            identical(lapply(previous$identity[c("size", "mtime", "ctime")], `[`, i),
-                      lapply(id[c("size", "mtime", "ctime")], `[`, i))
-        companion_older <- function(i) isTRUE(id$mtime[i] < id$mtime[1L]) ||
-            isTRUE(id$ctime[i] < id$ctime[1L])
-        fai_exists <- !is.na(id$size[2L])
-        gzi_exists <- !is.na(id$size[3L])
-        fai_unchanged <- companion_unchanged(2L)
-        gzi_unchanged <- companion_unchanged(3L)
-        fai_older <- companion_older(2L)
-        gzi_older <- companion_older(3L)
-        stale_index <- (fai_exists && (fai_older || (source_changed && fai_unchanged))) ||
-            (gzi_exists && (gzi_older || (source_changed && gzi_unchanged)))
-        if (!stale_index && (fai_exists || gzi_exists) && !is_twobit_file(id$path)) {
-            stale_index <- !isTRUE(sequence_fasta_companions_compatible(id$path, fai_exists, gzi_exists))
-        }
-        assign(id$path, list(identity = id, stale_index = stale_index), .sequence_file_state)
-        # Bound small provenance state as well as sequence values. Eviction
-        # drops that path's memo tables before forgetting its identity.
-        keys <- ls(.sequence_file_state, all.names = TRUE)
-        if (length(keys) > 200L) {
-            victim <- setdiff(keys, id$path)[1L]
-            sequence_cache_purge(victim)
-            rm(list = victim, envir = .sequence_file_state)
+        if (nzchar(qry_pid)) {
+            if ("query_plot_id" %in% names(result$blocks)) {
+                result$blocks$query_plot_id <- rep(qry_pid, n_blocks)
+            }
+            if ("name2" %in% names(result$blocks)) {
+                result$blocks$name2 <- rep(format_fasta_record_name("qry_", qry_pid, "query"), n_blocks)
+            }
         }
     }
-    id
-}
-
-sequence_cache_finish <- function(identity) {
-    if (!is.null(identity) && !identical(identity, sequence_file_identity(identity$path))) {
-        # A replacement during extraction must never leave old results under
-        # a newer identity installed by a nested extraction.
-        sequence_cache_purge(identity$path)
+    if (is.data.frame(result$segments) && nrow(result$segments) > 0L) {
+        n_seg <- nrow(result$segments)
+        if (nzchar(ref_pid) && "ref_plot_id" %in% names(result$segments)) {
+            result$segments$ref_plot_id <- rep(ref_pid, n_seg)
+        }
+        if (nzchar(qry_pid) && "query_plot_id" %in% names(result$segments)) {
+            result$segments$query_plot_id <- rep(qry_pid, n_seg)
+        }
     }
-    invisible(NULL)
+    if (is.list(result$job)) {
+        if (is.list(reference_ctx)) result$job$reference <- reference_ctx
+        if (is.list(query_ctx)) result$job$query <- query_ctx
+    }
+    result
 }
 
-# A prevalidated identity is a call-scoped capability, not a reusable token.
-# Its owner must still be on this process's stack, in this runtime. Serializing
-# it or retaining it after return cannot suppress an independent request's stat.
-sequence_context_matches <- function(context, path) {
-    if (!is.environment(context) || !isTRUE(context$active) ||
-        !identical(context$pid, Sys.getpid()) ||
-        !identical(context$runtime, environment(sequence_cache_validate)) ||
-        !is.numeric(context$depth) || length(context$depth) != 1L ||
-        context$depth < 1L || context$depth > sys.nframe() ||
-        !identical(sys.frame(context$depth), context$owner)) return(FALSE)
-    # A reentrant independent call may have advanced this runtime to B while
-    # an outer A scope remains alive. Never borrow that superseded snapshot.
-    id <- context$identity
-    if (is.null(id) || !identical(get0(id$path, .sequence_file_state,
-                                     inherits = FALSE)$identity, id)) return(FALSE)
-    raw <- as.character(path %||% "")[1L]
-    identical(raw, context$identity$path) ||
-        (identical(raw, context$input) && identical(getwd(), context$cwd))
+resolve_lastz_reset_transition <- function(prev_sig, ids_now, raw_ref = "", span = "gene", order = "load") {
+    ids_chr <- as.character(ids_now %||% character(0))
+    ids_set <- sort(unique(ids_chr[nzchar(ids_chr)]))
+    raw_ref_chr <- trimws(as.character(raw_ref %||% ""))
+    prev_ref_chr <- trimws(as.character((prev_sig %||% list())$ref_id %||% ""))
+    eff_ref <- if (nzchar(raw_ref_chr) && raw_ref_chr %in% ids_chr) {
+        raw_ref_chr
+    } else if (!nzchar(raw_ref_chr) && nzchar(prev_ref_chr) && prev_ref_chr %in% ids_chr) {
+        prev_ref_chr
+    } else if (length(ids_chr) > 0L) {
+        ids_chr[[1L]]
+    } else {
+        ""
+    }
+    # Pure track reordering (e.g., Load -> Taxonomic -> Organism A-Z) does not
+    # alter pairwise reference-to-query LASTZ alignments and must not reset
+    # completed runs.
+    sig_now <- list(
+        ids = ids_set,
+        ref_id = eff_ref,
+        span = trimws(as.character(span %||% "gene"))
+    )
+    prev_ids <- as.character((prev_sig %||% list())$ids %||% character(0))
+    prev_norm <- list(
+        ids = sort(unique(prev_ids[nzchar(prev_ids)])),
+        ref_id = prev_ref_chr,
+        span = trimws(as.character((prev_sig %||% list())$span %||% ""))
+    )
+    list(
+        should_reset = !identical(sig_now, prev_norm),
+        sig = sig_now,
+        eff_ref = eff_ref
+    )
 }
 
-sequence_operation_begin <- function(path, context = NULL) {
-    if (sequence_context_matches(context, path)) return(context)
-    context <- new.env(parent = emptyenv())
-    context$identity <- sequence_cache_validate(path)
-    context$input <- as.character(path %||% "")[1L]
-    context$cwd <- getwd()
-    context$owner <- parent.frame()
-    context$depth <- sys.parent()
-    context$pid <- Sys.getpid()
-    context$runtime <- environment(sequence_cache_validate)
-    context$active <- TRUE
-    context
+resolve_lastz_aligned_reference_window <- function(ref_ctx, fallback_start = NA_integer_, fallback_end = NA_integer_) {
+    ctx_start <- suppressWarnings(as.integer((ref_ctx %||% list())$window_start %||% NA_integer_))
+    ctx_end <- suppressWarnings(as.integer((ref_ctx %||% list())$window_end %||% NA_integer_))
+    if (length(ctx_start) == 1L && length(ctx_end) == 1L && is.finite(ctx_start) && is.finite(ctx_end) && ctx_end >= ctx_start) {
+        return(list(start = ctx_start, end = ctx_end, bp = as.integer(ctx_end - ctx_start + 1L)))
+    }
+    fb_start <- suppressWarnings(as.integer(fallback_start %||% NA_integer_))
+    fb_end <- suppressWarnings(as.integer(fallback_end %||% NA_integer_))
+    if (length(fb_start) == 1L && length(fb_end) == 1L && is.finite(fb_start) && is.finite(fb_end) && fb_end >= fb_start) {
+        return(list(start = fb_start, end = fb_end, bp = as.integer(fb_end - fb_start + 1L)))
+    }
+    list(start = NA_integer_, end = NA_integer_, bp = NA_integer_)
 }
 
-sequence_operation_end <- function(context, owner) {
-    if (!identical(context$owner, owner)) return(invisible(NULL))
-    # Revoke before the exit check, also on errors; release references to the
-    # owning call and runtime so a retained capability cannot retain its stack.
-    context$active <- FALSE
-    context$owner <- NULL
-    context$runtime <- NULL
-    sequence_cache_finish(context$identity)
+# Load existing LASTZ/sequence implementations once per worker process without
+# serializing lib_env or Shiny session closures across the future boundary.
+lastz_canonical_future_worker <- function(cache_key,
+                                          reference_ctx,
+                                          query_ctx,
+                                          engine = "lastz",
+                                          extra_args = character(0),
+                                          base_dir = ".",
+                                          app_dir = ".",
+                                          include_query_seq_debug = FALSE,
+                                          empty_fields = c("blocks", "segments")) {
+    app_root <- if (is.null(app_dir) || !nzchar(trimws(as.character(app_dir)))) "." else trimws(as.character(app_dir))
+    same_cwd <- identical(app_root, ".") || identical(
+        normalizePath(app_root, winslash = "/", mustWork = FALSE),
+        normalizePath(getwd(), winslash = "/", mustWork = FALSE)
+    )
+    utils_path <- if (same_cwd) file.path("R", "utils.R") else file.path(app_root, "R", "utils.R")
+    compiled_path <- if (same_cwd) file.path("R", "compiled_runtime.R") else file.path(app_root, "R", "compiled_runtime.R")
+    utils_identity <- normalizePath(utils_path, winslash = "/", mustWork = FALSE)
+    cache_slot <- ".cgv_lastz_worker_runtime_v1"
+    runtime <- get0(cache_slot, envir = globalenv(), inherits = FALSE)
+    if (!is.list(runtime) || !identical(runtime$utils_identity, utils_identity) || !is.environment(runtime$env)) {
+        worker_env <- new.env(parent = globalenv())
+        if (same_cwd && file.exists(compiled_path)) {
+            sys.source(compiled_path, envir = worker_env)
+            worker_env$cgv_source_runtime(utils_path, envir = worker_env)
+        } else {
+            sys.source(utils_path, envir = worker_env)
+        }
+        runtime <- list(utils_identity = utils_identity, env = worker_env)
+        assign(cache_slot, runtime, envir = globalenv())
+    }
+    worker_env <- runtime$env
+
+    qry_seq_result <- NULL
+    if (isTRUE(include_query_seq_debug)) {
+        qry_seq_result <- tryCatch({
+            seq_txt <- worker_env$extract_locus_window_sequence(query_ctx)
+            list(ok = TRUE, len = nchar(seq_txt), preview = substr(seq_txt, 1, 50))
+        }, error = function(e) {
+            list(ok = FALSE, error = conditionMessage(e))
+        })
+    }
+
+    result <- tryCatch(
+        worker_env$run_cached_canonical_lastz(
+            cache_key = cache_key,
+            reference_ctx = reference_ctx,
+            query_ctx = query_ctx,
+            engine = engine,
+            extra_args = extra_args,
+            base_dir = base_dir
+        ),
+        error = function(e) {
+            err_out <- list(status = "engine_error", stderr = conditionMessage(e))
+            for (field in as.character(empty_fields)) {
+                err_out[[field]] <- data.frame(stringsAsFactors = FALSE)
+            }
+            err_out
+        }
+    )
+
+    if (is.null(qry_seq_result)) {
+        status_txt <- if (is.list(result) && !is.null(result$status)) trimws(as.character(result$status)) else ""
+        qry_len <- if (is.list(result) && !is.null(result$query_width)) suppressWarnings(as.integer(result$query_width)) else 0L
+        if (length(qry_len) == 0L || is.na(qry_len)) qry_len <- 0L
+        qry_seq_result <- list(ok = identical(status_txt, "ok"), len = qry_len)
+    }
+
+    list(
+        run = result,
+        query_seq_result = qry_seq_result
+    )
+}
+environment(lastz_canonical_future_worker) <- baseenv()
+
+lastz_canonical_future_globals <- function(cache_key,
+                                           reference_ctx,
+                                           query_ctx,
+                                           engine = "lastz",
+                                           extra_args = character(0),
+                                           base_dir = ".",
+                                           app_dir = Sys.getenv("APP_DIR", unset = "."),
+                                           include_query_seq_debug = FALSE,
+                                           empty_fields = c("blocks", "segments")) {
+    app_root <- trimws(as.character(app_dir %||% "."))
+    if (!nzchar(app_root)) app_root <- "."
+    list(
+        lastz_canonical_future_worker = lastz_canonical_future_worker,
+        cache_key = as.character(cache_key %||% ""),
+        reference_ctx = reference_ctx,
+        query_ctx = query_ctx,
+        engine = as.character(engine %||% "lastz"),
+        extra_args = as.character(extra_args %||% character(0)),
+        base_dir = as.character(base_dir %||% "."),
+        app_dir = app_root,
+        include_query_seq_debug = isTRUE(include_query_seq_debug),
+        empty_fields = as.character(empty_fields %||% c("blocks", "segments"))
+    )
 }
 
-with_sequence_file_identity <- function(path, code) {
-    context <- sequence_operation_begin(path)
-    on.exit(sequence_operation_end(context, environment()), add = TRUE)
-    code(context)
-}
+# --- 4. FASTA Y SECUENCIAS ---
 
-sequence_fasta_index_usable <- function(path) {
-    state <- get0(path, .sequence_file_state, inherits = FALSE)
-    !is.null(state) && !isTRUE(state$stale_index)
-}
-
-get_fasta_header_map <- function(fasta_path, .sequence_context = NULL) {
-    sequence_context <- sequence_operation_begin(fasta_path, .sequence_context)
-    on.exit(sequence_operation_end(sequence_context, environment()), add = TRUE)
-    sequence_identity <- sequence_context$identity
-    if (is.null(sequence_identity) || !isTRUE(sequence_identity$valid)) return(list(seqname_to_header = list(), chrom_to_seqname = list()))
-    fasta_path <- sequence_identity$path
-
+get_fasta_header_map <- function(fasta_path) {
     key <- normalizePath(fasta_path, winslash = "/", mustWork = FALSE)
     if (exists(key, envir = .fasta_header_cache, inherits = FALSE)) {
         return(get(key, envir = .fasta_header_cache, inherits = FALSE))
@@ -7408,14 +7612,7 @@ get_fasta_header_map <- function(fasta_path, .sequence_context = NULL) {
     out
 }
 
-get_fasta_index_seqnames <- function(fasta_path, .sequence_context = NULL) {
-    sequence_context <- sequence_operation_begin(fasta_path, .sequence_context)
-    on.exit(sequence_operation_end(sequence_context, environment()), add = TRUE)
-    sequence_identity <- sequence_context$identity
-    if (is.null(sequence_identity) || !isTRUE(sequence_identity$valid)) return(character(0))
-    fasta_path <- sequence_identity$path
-    if (!sequence_fasta_index_usable(fasta_path)) return(character(0))
-
+get_fasta_index_seqnames <- function(fasta_path) {
     key <- normalizePath(fasta_path, winslash = "/", mustWork = FALSE)
     if (exists(key, envir = .fasta_seqnames_cache, inherits = FALSE)) {
         return(get(key, envir = .fasta_seqnames_cache, inherits = FALSE))
@@ -7445,14 +7642,7 @@ get_fasta_index_seqnames <- function(fasta_path, .sequence_context = NULL) {
     seq_names
 }
 
-get_cached_fafile <- function(fasta_path, .sequence_context = NULL) {
-    sequence_context <- sequence_operation_begin(fasta_path, .sequence_context)
-    on.exit(sequence_operation_end(sequence_context, environment()), add = TRUE)
-    sequence_identity <- sequence_context$identity
-    if (is.null(sequence_identity) || !isTRUE(sequence_identity$valid)) return(NULL)
-    fasta_path <- sequence_identity$path
-    if (!sequence_fasta_index_usable(fasta_path)) return(NULL)
-
+get_cached_fafile <- function(fasta_path) {
     if (!requireNamespace("Rsamtools", quietly = TRUE)) {
         return(NULL)
     }
@@ -7474,13 +7664,7 @@ get_cached_fafile <- function(fasta_path, .sequence_context = NULL) {
     fa
 }
 
-resolve_seqname_in_fasta <- function(fasta_path, seqid, seq_names = NULL, .sequence_context = NULL) {
-    sequence_context <- sequence_operation_begin(fasta_path, .sequence_context)
-    on.exit(sequence_operation_end(sequence_context, environment()), add = TRUE)
-    sequence_identity <- sequence_context$identity
-    if (is.null(sequence_identity) || !isTRUE(sequence_identity$valid)) return(NULL)
-    fasta_path <- sequence_identity$path
-
+resolve_seqname_in_fasta <- function(fasta_path, seqid, seq_names = NULL) {
     seqid <- as.character(seqid %||% "")
     if (!nzchar(seqid)) {
         return(NULL)
@@ -7501,7 +7685,7 @@ resolve_seqname_in_fasta <- function(fasta_path, seqid, seq_names = NULL, .seque
         return(cached)
     }
 
-    seq_names_fast <- get_fasta_index_seqnames(fasta_path, .sequence_context = sequence_context)
+    seq_names_fast <- get_fasta_index_seqnames(fasta_path)
     if (length(seq_names_fast) > 0) {
         hit_fast <- resolve_seqname_in_vector(seqid, seq_names = seq_names_fast)
         if (!is.null(hit_fast)) {
@@ -7511,7 +7695,7 @@ resolve_seqname_in_fasta <- function(fasta_path, seqid, seq_names = NULL, .seque
         }
     }
 
-    hmap <- get_fasta_header_map(fasta_path, .sequence_context = sequence_context)
+    hmap <- get_fasta_header_map(fasta_path)
     known_seqnames <- names(hmap$seqname_to_header)
     hit <- resolve_seqname_in_vector(seqid, seq_names = known_seqnames)
     if (!is.null(hit)) {
@@ -7608,9 +7792,16 @@ twobit_seqnames_sidecar_path <- function(two_bit_path, base_dir = ".") {
 }
 
 twobit_file_fingerprint <- function(two_bit_path) {
-    id <- sequence_file_identity(two_bit_path)
-    if (is.null(id) || !isTRUE(id$valid)) return(NULL)
-    list(path = id$path, size = id$size[1L], mtime = id$mtime[1L], ctime = id$ctime[1L])
+    p <- normalizePath(as.character(two_bit_path %||% ""), winslash = "/", mustWork = FALSE)
+    if (!nzchar(p) || !file.exists(p)) {
+        return(NULL)
+    }
+    info <- file.info(p)
+    list(
+        path = p,
+        size = suppressWarnings(as.numeric(info$size[1] %||% NA_real_)),
+        mtime = suppressWarnings(as.numeric(info$mtime[1] %||% NA_real_))
+    )
 }
 
 read_twobit_seqnames_sidecar <- function(two_bit_path, base_dir = ".") {
@@ -7637,8 +7828,7 @@ read_twobit_seqnames_sidecar <- function(two_bit_path, base_dir = ".") {
             is.finite(as.numeric(obj$source_size %||% NA_real_)) &&
             is.finite(as.numeric(obj$source_mtime %||% NA_real_)) &&
             identical(as.numeric(obj$source_size), as.numeric(fp$size)) &&
-            identical(as.numeric(obj$source_mtime), as.numeric(fp$mtime)) &&
-            identical(obj$source_ctime, fp$ctime)
+            abs(as.numeric(obj$source_mtime) - as.numeric(fp$mtime)) < 1e-6
         if (isTRUE(valid)) {
             return(as.character(obj$seqnames))
         }
@@ -7646,13 +7836,8 @@ read_twobit_seqnames_sidecar <- function(two_bit_path, base_dir = ".") {
     NULL
 }
 
-write_twobit_seqnames_sidecar <- function(two_bit_path, seqnames, base_dir = ".", source_identity = NULL) {
+write_twobit_seqnames_sidecar <- function(two_bit_path, seqnames, base_dir = ".") {
     fp <- twobit_file_fingerprint(two_bit_path)
-    if (!is.null(source_identity)) {
-        expected <- list(path = source_identity$path, size = source_identity$size[1L],
-                         mtime = source_identity$mtime[1L], ctime = source_identity$ctime[1L])
-        if (!identical(fp, expected)) return(invisible(FALSE))
-    }
     vals <- as.character(seqnames %||% character(0))
     vals <- vals[!is.na(vals) & nzchar(vals)]
     if (is.null(fp) || length(vals) == 0L) {
@@ -7663,7 +7848,6 @@ write_twobit_seqnames_sidecar <- function(two_bit_path, seqnames, base_dir = "."
         source_path = canonical_cache_identity_path(fp$path, base_dir = base_dir),
         source_size = as.numeric(fp$size),
         source_mtime = as.numeric(fp$mtime),
-        source_ctime = fp$ctime,
         seqnames = vals,
         created_at = as.numeric(Sys.time())
     )
@@ -7683,16 +7867,16 @@ read_twobit_u32 <- function(con, n = 1L, endian = "little") {
     values
 }
 
-read_twobit_native_index <- function(two_bit_path, .sequence_context = NULL) {
-    sequence_context <- sequence_operation_begin(two_bit_path, .sequence_context)
-    on.exit(sequence_operation_end(sequence_context, environment()), add = TRUE)
-    sequence_identity <- sequence_context$identity
-    if (is.null(sequence_identity) || !isTRUE(sequence_identity$valid)) return(NULL)
-    two_bit_path <- sequence_identity$path
-
+read_twobit_native_index <- function(two_bit_path) {
     path <- normalizePath(as.character(two_bit_path %||% ""), winslash = "/", mustWork = FALSE)
     if (!nzchar(path) || !file.exists(path)) return(NULL)
-    cache_key <- path
+    file_meta <- file.info(path)
+    cache_key <- paste(
+        path,
+        as.character(file_meta$size[1] %||% ""),
+        as.character(as.numeric(file_meta$mtime[1] %||% NA_real_)),
+        sep = "::"
+    )
     cached <- cache_env_get(.twobit_native_index_cache, cache_key, default = NULL)
     if (!is.null(cached)) return(cached)
 
@@ -7739,11 +7923,8 @@ read_twobit_native_index <- function(two_bit_path, .sequence_context = NULL) {
     result
 }
 
-extract_sequence_from_2bit_native <- function(two_bit_path, seqid, start_pos, end_pos, .sequence_context = NULL) {
-    sequence_context <- sequence_operation_begin(two_bit_path, .sequence_context)
-    on.exit(sequence_operation_end(sequence_context, environment()), add = TRUE)
-
-    index <- tryCatch(read_twobit_native_index(two_bit_path, .sequence_context = sequence_context), error = function(e) NULL)
+extract_sequence_from_2bit_native <- function(two_bit_path, seqid, start_pos, end_pos) {
+    index <- tryCatch(read_twobit_native_index(two_bit_path), error = function(e) NULL)
     if (is.null(index) || length(index$offsets %||% numeric(0)) == 0L) return("")
     seq_name <- as.character(seqid %||% "")
     if (!nzchar(seq_name) || !seq_name %in% names(index$offsets)) return("")
@@ -7821,13 +8002,7 @@ extract_sequence_from_2bit_native <- function(two_bit_path, seqid, start_pos, en
     paste0(sequence_chars, collapse = "")
 }
 
-get_twobit_seqnames <- function(two_bit_path, base_dir = ".", .sequence_context = NULL) {
-    sequence_context <- sequence_operation_begin(two_bit_path, .sequence_context)
-    on.exit(sequence_operation_end(sequence_context, environment()), add = TRUE)
-    sequence_identity <- sequence_context$identity
-    if (is.null(sequence_identity) || !isTRUE(sequence_identity$valid)) return(character(0))
-    two_bit_path <- sequence_identity$path
-
+get_twobit_seqnames <- function(two_bit_path, base_dir = ".") {
     if (is.null(two_bit_path) || !nzchar(two_bit_path) || !file.exists(two_bit_path)) {
         return(character(0))
     }
@@ -7843,12 +8018,12 @@ get_twobit_seqnames <- function(two_bit_path, base_dir = ".", .sequence_context 
     }
 
     if (isTRUE(app_env_flag("APP_NATIVE_TWOBIT_READER", TRUE))) {
-        native_index <- tryCatch(read_twobit_native_index(key, .sequence_context = sequence_context), error = function(e) NULL)
+        native_index <- tryCatch(read_twobit_native_index(key), error = function(e) NULL)
         native_seqnames <- as.character((native_index %||% list())$seqnames %||% character(0))
         native_seqnames <- native_seqnames[nzchar(native_seqnames)]
         if (length(native_seqnames) > 0L) {
             assign(key, native_seqnames, envir = .twobit_seqinfo_cache)
-            tryCatch(write_twobit_seqnames_sidecar(key, native_seqnames, base_dir = base_dir, source_identity = sequence_identity), error = function(e) FALSE)
+            tryCatch(write_twobit_seqnames_sidecar(key, native_seqnames, base_dir = base_dir), error = function(e) FALSE)
             return(native_seqnames)
         }
     }
@@ -7873,18 +8048,12 @@ get_twobit_seqnames <- function(two_bit_path, base_dir = ".", .sequence_context 
     )
     assign(key, out, envir = .twobit_seqinfo_cache)
     if (length(out) > 0L) {
-        tryCatch(write_twobit_seqnames_sidecar(key, out, base_dir = base_dir, source_identity = sequence_identity), error = function(e) FALSE)
+        tryCatch(write_twobit_seqnames_sidecar(key, out, base_dir = base_dir), error = function(e) FALSE)
     }
     out
 }
 
-extract_sequence_from_2bit <- function(two_bit_path, seqid, start_pos, end_pos, .sequence_context = NULL) {
-    sequence_context <- sequence_operation_begin(two_bit_path, .sequence_context)
-    on.exit(sequence_operation_end(sequence_context, environment()), add = TRUE)
-    sequence_identity <- sequence_context$identity
-    if (is.null(sequence_identity) || !isTRUE(sequence_identity$valid)) return("")
-    two_bit_path <- sequence_identity$path
-
+extract_sequence_from_2bit <- function(two_bit_path, seqid, start_pos, end_pos) {
     if (is.null(two_bit_path) || !nzchar(two_bit_path) || !file.exists(two_bit_path)) {
         return("")
     }
@@ -7893,7 +8062,7 @@ extract_sequence_from_2bit <- function(two_bit_path, seqid, start_pos, end_pos, 
     twobit_perf <- app_perf_new_run("SEQ_2BIT")
     twobit_total_t0 <- app_perf_now()
     seqnames_t0 <- app_perf_now()
-    seq_names <- get_twobit_seqnames(two_bit_path, .sequence_context = sequence_context)
+    seq_names <- get_twobit_seqnames(two_bit_path)
     resolved_seqname <- resolve_seqname_in_vector(seqid, seq_names = seq_names) %||% as.character(seqid %||% "")
     app_perf_mark_ms(twobit_perf, "seqnames_resolve_ms", app_perf_elapsed_ms(seqnames_t0), "SEQ_2BIT")
     if (!nzchar(resolved_seqname)) {
@@ -7907,8 +8076,7 @@ extract_sequence_from_2bit <- function(two_bit_path, seqid, start_pos, end_pos, 
                 two_bit_path,
                 resolved_seqname,
                 start_pos,
-                end_pos,
-                .sequence_context = sequence_context
+                end_pos
             ),
             error = function(e) ""
         )
@@ -7987,13 +8155,7 @@ extract_sequence_from_2bit <- function(two_bit_path, seqid, start_pos, end_pos, 
     ""
 }
 
-extract_sequence_from_fasta <- function(fasta_path, seqid, start_pos, end_pos, .sequence_context = NULL) {
-    sequence_context <- sequence_operation_begin(fasta_path, .sequence_context)
-    on.exit(sequence_operation_end(sequence_context, environment()), add = TRUE)
-    sequence_identity <- sequence_context$identity
-    if (is.null(sequence_identity) || !isTRUE(sequence_identity$valid)) return("")
-    fasta_path <- sequence_identity$path
-
+extract_sequence_from_fasta <- function(fasta_path, seqid, start_pos, end_pos) {
     if (is.null(fasta_path) || !file.exists(fasta_path)) {
         return("")
     }
@@ -8039,7 +8201,7 @@ extract_sequence_from_fasta <- function(fasta_path, seqid, start_pos, end_pos, .
     }
 
     if (is_twobit_file(fasta_path)) {
-        seq_2bit <- extract_sequence_from_2bit(fasta_path, seqid, start_pos, end_pos, .sequence_context = sequence_context)
+        seq_2bit <- extract_sequence_from_2bit(fasta_path, seqid, start_pos, end_pos)
         if (nzchar(seq_2bit)) {
             cache_sequence_extract_result(fasta_path, seqid, start_pos, end_pos, seq_2bit, resolved_seqname = NULL)
             return(seq_2bit)
@@ -8049,12 +8211,12 @@ extract_sequence_from_fasta <- function(fasta_path, seqid, start_pos, end_pos, .
     }
 
     resolved_seqname <- NULL
-    if (sequence_fasta_index_usable(fasta_path) && requireNamespace("Rsamtools", quietly = TRUE)) {
+    if (requireNamespace("Rsamtools", quietly = TRUE)) {
         res_rsam <- tryCatch(
             {
-                fa <- get_cached_fafile(fasta_path, .sequence_context = sequence_context)
+                fa <- get_cached_fafile(fasta_path)
                 if (is.null(fa)) {
-                    stop("Indexed FASTA handle unavailable")
+                    return(NULL)
                 }
                 seqid_direct <- trimws(as.character(seqid %||% ""))
                 if (nzchar(seqid_direct)) {
@@ -8070,9 +8232,9 @@ extract_sequence_from_fasta <- function(fasta_path, seqid, start_pos, end_pos, .
                         return(direct_res)
                     }
                 }
-                resolved_seqname <- resolve_seqname_in_fasta(fasta_path, seqid, seq_names = NULL, .sequence_context = sequence_context)
+                resolved_seqname <<- resolve_seqname_in_fasta(fasta_path, seqid, seq_names = NULL)
                 if (is.null(resolved_seqname)) {
-                    stop("Indexed FASTA seqname unavailable")
+                    return(NULL)
                 }
                 gr <- GenomicRanges::GRanges(
                     seqnames = resolved_seqname,
@@ -8091,7 +8253,7 @@ extract_sequence_from_fasta <- function(fasta_path, seqid, start_pos, end_pos, .
         }
     }
 
-    resolved_seqname <- resolved_seqname %||% resolve_seqname_in_fasta(fasta_path, seqid, seq_names = NULL, .sequence_context = sequence_context)
+    resolved_seqname <- resolved_seqname %||% resolve_seqname_in_fasta(fasta_path, seqid, seq_names = NULL)
     if (is.null(resolved_seqname)) {
         cache_sequence_extract_result(fasta_path, seqid, start_pos, end_pos, "", resolved_seqname = NULL)
         return("")
@@ -8221,13 +8383,7 @@ normalize_exon_ranges <- function(exon_ranges) {
     merged
 }
 
-extract_spliced_exon_sequence <- function(fasta_path, seqid, exon_ranges, strand = "+", .sequence_context = NULL) {
-    sequence_context <- sequence_operation_begin(fasta_path, .sequence_context)
-    on.exit(sequence_operation_end(sequence_context, environment()), add = TRUE)
-    sequence_identity <- sequence_context$identity
-    if (is.null(sequence_identity) || !isTRUE(sequence_identity$valid)) return("")
-    fasta_path <- sequence_identity$path
-
+extract_spliced_exon_sequence <- function(fasta_path, seqid, exon_ranges, strand = "+") {
     ex <- normalize_exon_ranges(exon_ranges)
     if (nrow(ex) == 0) {
         return("")
@@ -8264,7 +8420,7 @@ extract_spliced_exon_sequence <- function(fasta_path, seqid, exon_ranges, strand
 
     # Fastest path for single-exon transcripts.
     if (nrow(ex) == 1) {
-        seq_one <- extract_sequence_from_fasta(fasta_path, seqid, ex$start[1], ex$end[1], .sequence_context = sequence_context)
+        seq_one <- extract_sequence_from_fasta(fasta_path, seqid, ex$start[1], ex$end[1])
         if (!nzchar(seq_one)) {
             app_perf_mark(sp_perf, "single-exon empty", "SEQ_SPLICE")
             return("")
@@ -8289,7 +8445,7 @@ extract_spliced_exon_sequence <- function(fasta_path, seqid, exon_ranges, strand
     if (is.finite(span_start) && is.finite(span_end) && is.finite(span_width) &&
         span_start >= 1L && span_end >= span_start && span_width > 0L && span_width <= 300000L) {
         span_fetch_t0 <- app_perf_now()
-        span_seq <- extract_sequence_from_fasta(fasta_path, seqid, span_start, span_end, .sequence_context = sequence_context)
+        span_seq <- extract_sequence_from_fasta(fasta_path, seqid, span_start, span_end)
         app_perf_mark_ms(sp_perf, "single_span_fetch_ms", app_perf_elapsed_ms(span_fetch_t0), "SEQ_SPLICE")
         if (nzchar(span_seq) && nchar(span_seq) >= span_width) {
             local_splice_t0 <- app_perf_now()
@@ -8346,7 +8502,7 @@ extract_spliced_exon_sequence <- function(fasta_path, seqid, exon_ranges, strand
     # continuous span would be wasteful. It preserves the same exon-by-exon
     # semantics without loading the large rtracklayer namespace.
     if (is_twobit_file(fasta_path) && isTRUE(app_env_flag("APP_NATIVE_TWOBIT_READER", TRUE))) {
-        seq_names <- get_twobit_seqnames(fasta_path, .sequence_context = sequence_context)
+        seq_names <- get_twobit_seqnames(fasta_path)
         resolved_seqname <- resolve_seqname_in_vector(seqid, seq_names = seq_names) %||% as.character(seqid %||% "")
         if (nzchar(resolved_seqname)) {
             parts <- tryCatch(
@@ -8355,8 +8511,7 @@ extract_spliced_exon_sequence <- function(fasta_path, seqid, exon_ranges, strand
                         fasta_path,
                         resolved_seqname,
                         as.integer(round(as.numeric(ex$start[[i]]))),
-                        as.integer(round(as.numeric(ex$end[[i]]))),
-                        .sequence_context = sequence_context
+                        as.integer(round(as.numeric(ex$end[[i]])))
                     )
                 }, character(1)),
                 error = function(e) character(0)
@@ -8373,7 +8528,7 @@ extract_spliced_exon_sequence <- function(fasta_path, seqid, exon_ranges, strand
     if (length(parts) == 0L && is_twobit_file(fasta_path) && requireNamespace("rtracklayer", quietly = TRUE)) {
         parts <- tryCatch(
             {
-                seq_names <- get_twobit_seqnames(fasta_path, .sequence_context = sequence_context)
+                seq_names <- get_twobit_seqnames(fasta_path)
                 resolved_seqname <- resolve_seqname_in_vector(seqid, seq_names = seq_names) %||% as.character(seqid %||% "")
                 if (!nzchar(resolved_seqname)) {
                     return(character(0))
@@ -8413,10 +8568,10 @@ extract_spliced_exon_sequence <- function(fasta_path, seqid, exon_ranges, strand
     # Fast path: one FASTA handle + one batched scan for all exons.
     # This preserves exon-by-exon splicing semantics but avoids repeated
     # open/index/close overhead per exon.
-    if (length(parts) == 0 && !is_twobit_file(fasta_path) && sequence_fasta_index_usable(fasta_path) && requireNamespace("Rsamtools", quietly = TRUE)) {
+    if (length(parts) == 0 && !is_twobit_file(fasta_path) && requireNamespace("Rsamtools", quietly = TRUE)) {
         parts <- tryCatch(
             {
-                fa <- get_cached_fafile(fasta_path, .sequence_context = sequence_context)
+                fa <- get_cached_fafile(fasta_path)
                 if (is.null(fa)) {
                     return(character(0))
                 }
@@ -8438,7 +8593,7 @@ extract_spliced_exon_sequence <- function(fasta_path, seqid, exon_ranges, strand
                         return(direct_parts)
                     }
                 }
-                resolved_seqname <- resolve_seqname_in_fasta(fasta_path, seqid, seq_names = NULL, .sequence_context = sequence_context)
+                resolved_seqname <- resolve_seqname_in_fasta(fasta_path, seqid, seq_names = NULL)
                 if (is.null(resolved_seqname)) {
                     return(character(0))
                 }
@@ -8462,7 +8617,7 @@ extract_spliced_exon_sequence <- function(fasta_path, seqid, exon_ranges, strand
 
     if (length(parts) == 0) {
         parts <- vapply(seq_len(nrow(ex)), function(i) {
-            extract_sequence_from_fasta(fasta_path, seqid, ex$start[i], ex$end[i], .sequence_context = sequence_context)
+            extract_sequence_from_fasta(fasta_path, seqid, ex$start[i], ex$end[i])
         }, character(1))
         app_perf_mark(sp_perf, sprintf("per-exon fallback parts=%d", as.integer(length(parts))), "SEQ_SPLICE")
     }
@@ -8488,19 +8643,21 @@ extract_spliced_exon_sequence <- function(fasta_path, seqid, exon_ranges, strand
 
 get_transcript_composition_cache_key <- function(genome_path, seqid, exon_ranges, strand = "+") {
     gp <- normalizePath(as.character(genome_path %||% ""), winslash = "/", mustWork = FALSE)
+    fi_sig <- ""
+    if (nzchar(gp) && file.exists(gp)) {
+        fi <- file.info(gp)
+        fi_sig <- paste(as.character(fi$size[1] %||% ""), as.character(as.numeric(fi$mtime[1] %||% NA_real_)), sep = ":")
+    }
     ex <- normalize_exon_ranges(exon_ranges)
     exon_sig <- if (nrow(ex) > 0L) {
         paste(paste0(as.integer(round(ex$start)), "-", as.integer(round(ex$end))), collapse = ";")
     } else {
         ""
     }
-    paste(gp, as.character(seqid %||% ""), toupper(trimws(as.character(strand %||% "+"))), exon_sig, sep = "||")
+    paste(gp, fi_sig, as.character(seqid %||% ""), toupper(trimws(as.character(strand %||% "+"))), exon_sig, sep = "||")
 }
 
-get_transcript_composition_cached <- function(genome_path, seqid, exon_ranges, strand = "+", spliced_sequence = NULL, spliced_identity = NULL, .sequence_context = NULL) {
-    sequence_context <- sequence_operation_begin(genome_path, .sequence_context)
-    on.exit(sequence_operation_end(sequence_context, environment()), add = TRUE)
-    sequence_identity <- sequence_context$identity
+get_transcript_composition_cached <- function(genome_path, seqid, exon_ranges, strand = "+", spliced_sequence = NULL) {
     key <- get_transcript_composition_cache_key(genome_path, seqid, exon_ranges, strand = strand)
     cached <- cache_env_get(.transcript_composition_cache, key, default = NULL)
     if (!is.null(cached) && is.list(cached) && nzchar(as.character(cached$composition %||% ""))) {
@@ -8510,8 +8667,8 @@ get_transcript_composition_cached <- function(genome_path, seqid, exon_ranges, s
     # fetch_gene_data_sync has already extracted this exact transcript. Other
     # callers continue to resolve it here. An empty supplied transcript must not
     # be replaced by the genomic fallback sequence (its semantics differ).
-    seq_txt <- if (!is.null(spliced_identity) && identical(spliced_identity, sequence_identity)) spliced_sequence else NULL
-    if (is.null(seq_txt)) seq_txt <- extract_spliced_exon_sequence(genome_path, seqid, exon_ranges, strand = strand, .sequence_context = sequence_context)
+    seq_txt <- spliced_sequence
+    if (is.null(seq_txt)) seq_txt <- extract_spliced_exon_sequence(genome_path, seqid, exon_ranges, strand = strand)
     seq_clean <- toupper(gsub("\\s+", "", as.character(seq_txt %||% "")))
     counts <- count_sequence_bases(seq_clean)
     known_total <- sum(counts, na.rm = TRUE)
@@ -8522,10 +8679,7 @@ get_transcript_composition_cached <- function(genome_path, seqid, exon_ranges, s
         counts = counts,
         sequence_optional = NULL
     )
-    if (!is.null(sequence_identity) && isTRUE(sequence_identity$valid) &&
-        identical(sequence_identity, sequence_file_identity(genome_path))) {
-        cache_env_set(.transcript_composition_cache, key, out, max_size = 2000L, max_bytes = 16 * 1024^2)
-    }
+    cache_env_set(.transcript_composition_cache, key, out, max_size = 2000L, max_bytes = 16 * 1024^2)
     out
 }
 
@@ -8765,7 +8919,7 @@ build_segmented_sequence_fasta <- function(header_id,
                                            ranges,
                                            genome_path,
                                            seqid,
-                                           strand = "+", .sequence_context = NULL) {
+                                           strand = "+") {
     seg <- as.data.frame(ranges, stringsAsFactors = FALSE)
     if (nrow(seg) == 0L) return("")
     strand_txt <- trimws(as.character(strand %||% "+"))
@@ -8782,15 +8936,13 @@ build_segmented_sequence_fasta <- function(header_id,
     seqid_txt <- trimws(as.character(seqid %||% ""))
     type_txt <- if (identical(segment_type, "cds")) "cds_segment" else "intron"
 
-    sequence_context <- sequence_operation_begin(gp, .sequence_context)
-    on.exit(sequence_operation_end(sequence_context, environment()), add = TRUE)
     records <- vapply(seq_len(n_segments), function(i) {
         start_i <- as.integer(round(as.numeric(seg$start[i])))
         end_i <- as.integer(round(as.numeric(seg$end[i])))
         seq_i <- ""
         if (nzchar(gp) && file.exists(gp) && nzchar(seqid_txt)) {
             seq_i <- tryCatch(
-                extract_sequence_from_fasta(gp, seqid_txt, start_i, end_i, .sequence_context = sequence_context),
+                extract_sequence_from_fasta(gp, seqid_txt, start_i, end_i),
                 error = function(e) ""
             )
             if (nzchar(seq_i) && identical(strand_txt, "-")) {
@@ -10340,10 +10492,7 @@ run_orthologous_lookup_job_worker <- function(job) {
     run_orthologous_lookup_job_pure(job)
 }
 
-fetch_gene_data_sync <- function(chr_name, gene_coords, fasta_path = NULL, fasta_id = NULL, exon_ranges = NULL, strand = "+", .sequence_context = NULL) {
-    sequence_context <- sequence_operation_begin(fasta_path, .sequence_context)
-    on.exit(sequence_operation_end(sequence_context, environment()), add = TRUE)
-
+fetch_gene_data_sync <- function(chr_name, gene_coords, fasta_path = NULL, fasta_id = NULL, exon_ranges = NULL, strand = "+") {
     fetch_perf <- app_perf_new_run("SEQ_FETCH")
     fetch_total_t0 <- app_perf_now()
     on.exit(app_perf_mark_ms(fetch_perf, "fetch_gene_total_ms", app_perf_elapsed_ms(fetch_total_t0), "SEQ"), add = TRUE)
@@ -10354,13 +10503,12 @@ fetch_gene_data_sync <- function(chr_name, gene_coords, fasta_path = NULL, fasta
             start_pos <- suppressWarnings(as.numeric(gene_coords$start %||% NA_real_))
             end_pos <- suppressWarnings(as.numeric(gene_coords$end %||% NA_real_))
             spliced_fetch_t0 <- app_perf_now()
-            spliced_identity <- sequence_context$identity
-            seq_str <- extract_spliced_exon_sequence(fasta_path, chr_name, exon_ranges = exon_ranges, strand = strand, .sequence_context = sequence_context)
+            seq_str <- extract_spliced_exon_sequence(fasta_path, chr_name, exon_ranges = exon_ranges, strand = strand)
             spliced_sequence <- seq_str
             app_perf_mark_ms(fetch_perf, "spliced_sequence_ms", app_perf_elapsed_ms(spliced_fetch_t0), "SEQ")
             app_perf_mark(fetch_perf, sprintf("after spliced len=%d", as.integer(nchar(seq_str %||% ""))), "SEQ")
             if (!nzchar(seq_str) && is.finite(start_pos) && is.finite(end_pos)) {
-                seq_str <- extract_sequence_from_fasta(fasta_path, chr_name, start_pos, end_pos, .sequence_context = sequence_context)
+                seq_str <- extract_sequence_from_fasta(fasta_path, chr_name, start_pos, end_pos)
                 app_perf_mark(fetch_perf, sprintf("after fallback len=%d", as.integer(nchar(seq_str %||% ""))), "SEQ")
             }
             composition_t0 <- app_perf_now()
@@ -10369,7 +10517,7 @@ fetch_gene_data_sync <- function(chr_name, gene_coords, fasta_path = NULL, fasta
                 !is.null(exon_ranges) && nrow(normalize_exon_ranges(exon_ranges)) > 0L) {
                 comp_info <- tryCatch(
                     get_transcript_composition_cached(fasta_path, chr_name, exon_ranges, strand = strand,
-                                                     spliced_sequence = spliced_sequence, spliced_identity = spliced_identity, .sequence_context = sequence_context),
+                                                     spliced_sequence = spliced_sequence),
                     error = function(e) NULL
                 )
             }

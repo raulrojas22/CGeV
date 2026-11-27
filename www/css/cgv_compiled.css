@@ -6410,11 +6410,18 @@ html[data-app-theme="dark"] .plot-card-footer .footer-base-pill {
   animation: summaryScopePopoverIn 0.16s ease-out;
 }
 
+.summary-cross-species-scope-panel.is-portal-open {
+  position: fixed !important;
+  z-index: 10050 !important;
+  margin: 0 !important;
+  max-width: calc(100vw - 24px);
+}
+
 .summary-cross-species-scope-panel::before {
   content: "";
   position: absolute;
   top: -6px;
-  right: 22px;
+  right: var(--scope-caret-right, 22px);
   width: 10px;
   height: 10px;
   border-top: 1px solid rgba(46, 134, 171, 0.28);
@@ -6821,6 +6828,7 @@ html[data-app-theme="dark"] .plot-card-footer .footer-base-pill {
     top: 8px;
     left: auto;
     right: auto;
+    margin-bottom: 12px;
     z-index: 60;
     justify-content: stretch;
     pointer-events: auto;
@@ -9432,16 +9440,220 @@ html[data-app-theme="dark"] .ortho-pip-no-ref-placeholder {
   position: relative;
 }
 
+.plot-transcript-card > .card-header.plot-card-header-shell {
+  display: grid !important;
+  grid-template-columns: 0 minmax(0, 1fr) 0;
+  align-items: center;
+  flex-wrap: nowrap;
+  padding: 8px 12px !important;
+  overflow: visible;
+}
+
+.plot-transcript-card > .card-header.plot-card-header-shell.has-header-overflow {
+  grid-template-columns: 26px minmax(0, 1fr) 26px;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+
+.plot-card-header-scroll {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  overflow: visible;
+}
+
+.plot-card-header-shell.has-header-overflow .plot-card-header-scroll {
+  padding: 0 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.plot-card-header-shell.has-header-overflow .plot-card-header-scroll::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.plot-card-header-scroll:focus {
+  outline: none;
+}
+
+.plot-card-header-scroll:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.55);
+  outline-offset: -2px;
+}
+
+.plot-card-header-nav {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 11px;
+  line-height: 1;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease, opacity 120ms ease;
+}
+
+.plot-card-header-nav.is-visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.plot-card-header-nav-icon {
+  display: block;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+  transform: translateY(-1px);
+}
+
+.plot-card-header-nav-prev {
+  border-right: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.plot-card-header-nav-next {
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.plot-card-header-nav:hover,
+.plot-card-header-nav:focus-visible {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+.plot-card-header-shell.has-header-overflow .plot-card-header-row {
+  width: max-content;
+  min-width: 100%;
+}
+
+.plot-card-header-shell.has-header-overflow .plot-card-identity,
+.plot-card-header-shell.has-header-overflow .plot-card-identity-name,
+.plot-card-header-shell.has-header-overflow .plot-card-identity-compact,
+.plot-card-header-shell.has-header-overflow .plot-card-chr-map {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+.plot-card-header-row,
+.plot-card-identity,
+.plot-card-identity-name,
+.plot-card-actions,
+.plot-card-actions .db-links-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.plot-card-header-shell.has-header-overflow .plot-card-header-row,
+.plot-card-header-shell.has-header-overflow .plot-card-identity,
+.plot-card-header-shell.has-header-overflow .plot-card-identity-name,
+.plot-card-header-shell.has-header-overflow .plot-card-actions,
+.plot-card-header-shell.has-header-overflow .plot-card-actions .db-links-group {
+  max-width: none;
+}
+
+.plot-transcript-card > .card-header {
+  flex-wrap: nowrap;
+  overflow: visible;
+}
+
+.plot-card-header-row {
+  width: 100%;
+  flex: 1 1 100%;
+  justify-content: space-between;
+  gap: 8px;
+  overflow: visible;
+}
+
+.plot-card-header-row-full {
+  height: 30px;
+  min-height: 30px;
+}
+
+.plot-card-identity {
+  flex: 1 1 0%;
+  min-width: 0;
+  gap: 5px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.plot-card-actions {
+  flex: 0 0 auto;
+  margin-left: auto;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.plot-card-identity-name,
+.plot-card-identity-compact {
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 4px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.plot-card-identity span {
+  max-width: 100%;
+  white-space: nowrap !important;
+  overflow-wrap: normal;
+}
+
+.plot-card-chr-map {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.plot-card-actions .db-links-group {
+  flex: 0 0 auto;
+  gap: 4px;
+}
+
+.plot-card-actions .db-link-badge {
+  padding: 2px 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.plot-card-actions .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .plot-card-body .plot-card-main {
+  position: relative;
+  width: 100%;
+  min-width: 0;
   padding-bottom: 6px;
-  overflow: visible !important;
-  /* Custom thinner and near-transparent scrollbar for horizontal viewing */
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-inline: contain;
   scrollbar-width: thin;
-  scrollbar-color: rgba(144, 164, 174, 0.02) transparent;
+  scrollbar-color: rgba(91, 125, 147, 0.55) transparent;
 }
 
 .plot-card-body .plot-card-main::-webkit-scrollbar {
-  height: 2px;
+  height: 6px;
 }
 
 .plot-card-body .plot-card-main::-webkit-scrollbar-track {
@@ -9449,12 +9661,21 @@ html[data-app-theme="dark"] .ortho-pip-no-ref-placeholder {
 }
 
 .plot-card-body .plot-card-main::-webkit-scrollbar-thumb {
-  background-color: rgba(144, 164, 174, 0.02);
+  background-color: rgba(91, 125, 147, 0.55);
   border-radius: 4px;
 }
 
 .plot-card-body .plot-card-main::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(144, 164, 174, 0.08);
+  background-color: rgba(91, 125, 147, 0.75);
+}
+
+.plot-card-drawing {
+  position: relative;
+  width: var(--plot-drawing-width, 100%);
+}
+
+.plot-card-drawing [data-responsive-plot-label-hidden] {
+  visibility: hidden;
 }
 
 .promoter-plot-container {
@@ -9472,14 +9693,8 @@ html[data-app-theme="dark"] .ortho-pip-no-ref-placeholder {
 .plot-transcript-card .plot-card-body > .plot-card-footer {
   position: relative;
   inset: auto;
-  flex: 0 0 30px;
+  flex: 0 0 auto;
   width: 100%;
-}
-
-/* Compact plots contain a safe lower margin inside the SVG. Reclaim part of
-   it so the card stays close to its original height without covering genes. */
-.app-shell.compact-visual-mode .plot-transcript-card .plot-card-body > .plot-card-footer {
-  margin-top: -18px;
 }
 
 .plot-transcript-card .promoter-plot-container,
@@ -9676,6 +9891,9 @@ html[data-app-theme="dark"] .plot-module-render-status {
   .card .card-body {
     padding: 15px;
   }
+  .plots-zoom-wrap .card {
+    margin-inline: 0;
+  }
   #shiny-notification-panel {
     top: 10px;
     right: 10px;
@@ -9784,35 +10002,12 @@ html[data-app-theme="dark"] {
 }
 
 .app-sidebar {
-  animation: appSidebarReveal 0.42s var(--app-motion-ease) both;
+  animation: appSidebarReveal 0.42s var(--app-motion-ease) backwards;
 }
 
 .app-nav .app-nav-btn {
   position: relative;
   overflow: hidden;
-  transform: translateZ(0);
-  opacity: 0;
-  animation: appItemReveal 0.32s var(--app-motion-ease) both;
-}
-
-.app-nav .app-nav-btn:nth-child(1) {
-  animation-delay: 0.02s;
-}
-
-.app-nav .app-nav-btn:nth-child(2) {
-  animation-delay: 0.05s;
-}
-
-.app-nav .app-nav-btn:nth-child(3) {
-  animation-delay: 0.08s;
-}
-
-.app-nav .app-nav-btn:nth-child(4) {
-  animation-delay: 0.11s;
-}
-
-.app-nav .app-nav-btn:nth-child(5) {
-  animation-delay: 0.14s;
 }
 
 .app-nav-btn:hover {
@@ -13343,12 +13538,8 @@ html[data-app-theme="dark"] .string-network-error .error-message {
   min-height: 88px !important;
 }
 
-/* While a card plot is loading, keep container width equal to the visible card width.
-   This avoids the initial extra-wide white block caused by the inline min-width (1050px). */
-.plot-card-main.app-plot-loading > div[id^="plot-container-homo-"],
-.plot-card-main.app-plot-loading > div[id^="plot-container-ortho-"] {
-  min-width: 100% !important;
-  width: 100% !important;
+.plot-card-main.app-plot-loading > .plot-card-drawing {
+  width: 100%;
 }
 
 /* Plot loading placeholder: DNA animation shown until girafe SVG renders over it */
@@ -13535,6 +13726,7 @@ html[data-app-theme="dark"] .metrics-popup-close:hover {
   border-radius: 12px;
   background: var(--app-panel-border, #dbe5e8);
 }
+
 .gene-catalog-summary-item {
   display: flex;
   min-height: 62px;
@@ -13545,13 +13737,18 @@ html[data-app-theme="dark"] .metrics-popup-close:hover {
   color: var(--app-muted-color, #627786);
   font-size: 11px;
 }
-.gene-catalog-summary-item--shown { background: rgba(24, 188, 156, .075); }
+
+.gene-catalog-summary-item--shown {
+  background: rgba(24, 188, 156, 0.075);
+}
+
 .gene-catalog-summary-value {
   color: var(--app-text-color, #243746);
   font-size: 20px;
   font-weight: 780;
   line-height: 1.05;
 }
+
 .gene-catalog-filterbar {
   display: flex;
   align-items: flex-end;
@@ -13560,9 +13757,14 @@ html[data-app-theme="dark"] .metrics-popup-close:hover {
   margin-bottom: 10px;
   border: 1px solid var(--app-panel-border, #dbe5e8);
   border-radius: 12px;
-  background: rgba(238, 244, 248, .5);
+  background: rgba(238, 244, 248, 0.5);
 }
-.gene-catalog-filterbar .form-group { min-width: 150px; margin: 0; }
+
+.gene-catalog-filterbar .form-group {
+  min-width: 150px;
+  margin: 0;
+}
+
 .gene-catalog-filterbar .control-label {
   margin-bottom: 4px;
   color: var(--app-muted-color, #627786);
@@ -13571,14 +13773,16 @@ html[data-app-theme="dark"] .metrics-popup-close:hover {
   letter-spacing: .055em;
   text-transform: uppercase;
 }
+
 .gene-catalog-filterbar .form-control,
 .gene-catalog-filterbar .selectize-input {
   min-height: 34px;
-  border-color: rgba(58, 95, 116, .2);
+  border-color: rgba(58, 95, 116, 0.2);
   border-radius: 8px;
   box-shadow: none;
   font-size: 12px;
 }
+
 .gene-catalog-filterbar .checkbox {
   margin: 0 0 7px auto;
   color: var(--app-text-color, #243746);
@@ -13586,39 +13790,59 @@ html[data-app-theme="dark"] .metrics-popup-close:hover {
   font-weight: 650;
   white-space: nowrap;
 }
+
 .gene-catalog-table thead th {
   padding: 11px 10px !important;
   border-bottom: 1px solid var(--app-panel-border, #dbe5e8) !important;
-  background: rgba(238, 244, 248, .62);
+  background: rgba(238, 244, 248, 0.62);
   color: var(--app-muted-color, #627786);
   font-size: 10px;
   font-weight: 800;
   letter-spacing: .055em;
   text-transform: uppercase;
 }
+
 .gene-catalog-table tbody td {
   padding: 11px 10px !important;
-  border-bottom: 1px solid rgba(219, 229, 232, .72) !important;
+  border-bottom: 1px solid rgba(219, 229, 232, 0.72) !important;
   vertical-align: middle;
 }
+
 .gene-catalog-table tbody tr {
   background: transparent !important;
   transition: background .14s ease, box-shadow .14s ease;
 }
-.gene-catalog-table tbody tr:hover { background: rgba(24, 188, 156, .045) !important; }
+
+.gene-catalog-table tbody tr:hover {
+  background: rgba(24, 188, 156, 0.045) !important;
+}
+
 .gene-catalog-table tbody tr.selected {
-  background: rgba(24, 188, 156, .11) !important;
+  background: rgba(24, 188, 156, 0.11) !important;
   box-shadow: inset 3px 0 #18bc9c;
 }
+
 .catalog-organism-cell,
 .catalog-gene-cell,
 .catalog-term-cell,
-.catalog-source-cell { display: flex; min-width: 0; }
-.catalog-organism-cell { align-items: center; gap: 10px; }
+.catalog-source-cell {
+  display: flex;
+  min-width: 0;
+}
+
+.catalog-organism-cell {
+  align-items: center;
+  gap: 10px;
+}
+
 .catalog-organism-cell > span:last-child,
 .catalog-gene-cell,
 .catalog-term-cell,
-.catalog-source-cell { display: flex; flex-direction: column; }
+.catalog-source-cell {
+  display: flex;
+  flex-direction: column;
+}
+
 .catalog-organism-icon {
   display: grid;
   width: 34px;
@@ -13626,11 +13850,17 @@ html[data-app-theme="dark"] .metrics-popup-close:hover {
   flex: 0 0 34px;
   place-items: center;
   overflow: hidden;
-  border: 1px solid rgba(58, 95, 116, .16);
+  border: 1px solid rgba(58, 95, 116, 0.16);
   border-radius: 10px;
   background: #f2f7f8;
 }
-.catalog-organism-icon img { width: 29px; height: 29px; object-fit: contain; }
+
+.catalog-organism-icon img {
+  width: 29px;
+  height: 29px;
+  object-fit: contain;
+}
+
 .catalog-organism-cell strong,
 .catalog-gene-cell strong,
 .catalog-term-cell strong,
@@ -13643,6 +13873,7 @@ html[data-app-theme="dark"] .metrics-popup-close:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 .catalog-organism-cell small,
 .catalog-gene-cell small,
 .catalog-term-cell small,
@@ -13655,6 +13886,7 @@ html[data-app-theme="dark"] .metrics-popup-close:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 .catalog-badge,
 .catalog-confidence {
   display: inline-flex;
@@ -13665,30 +13897,48 @@ html[data-app-theme="dark"] .metrics-popup-close:hover {
   font-weight: 750;
   white-space: nowrap;
 }
-.catalog-badge { padding: 5px 8px; border: 1px solid transparent; }
+
+.catalog-badge {
+  padding: 5px 8px;
+  border: 1px solid transparent;
+}
+
 .catalog-badge--exact {
-  border-color: rgba(24, 188, 156, .34);
-  background: rgba(24, 188, 156, .11);
+  border-color: rgba(24, 188, 156, 0.34);
+  background: rgba(24, 188, 156, 0.11);
   color: #117b6c;
 }
+
 .catalog-badge--normalized_basic,
 .catalog-badge--normalized_strict {
-  border-color: rgba(52, 120, 246, .25);
-  background: rgba(52, 120, 246, .09);
+  border-color: rgba(52, 120, 246, 0.25);
+  background: rgba(52, 120, 246, 0.09);
   color: #2d67c7;
 }
+
 .catalog-badge--prefix {
-  border-color: rgba(226, 156, 38, .3);
-  background: rgba(245, 174, 49, .11);
+  border-color: rgba(226, 156, 38, 0.3);
+  background: rgba(245, 174, 49, 0.11);
   color: #9a6410;
 }
+
 .catalog-badge--contains {
-  border-color: rgba(126, 91, 194, .25);
-  background: rgba(126, 91, 194, .09);
+  border-color: rgba(126, 91, 194, 0.25);
+  background: rgba(126, 91, 194, 0.09);
   color: #6e4dad;
 }
-.catalog-confidence { gap: 6px; color: var(--app-muted-color, #627786); }
-.catalog-confidence-heading { display: inline-flex; align-items: center; gap: 6px; }
+
+.catalog-confidence {
+  gap: 6px;
+  color: var(--app-muted-color, #627786);
+}
+
+.catalog-confidence-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .catalog-column-help {
   position: relative;
   display: inline-grid;
@@ -13702,16 +13952,29 @@ html[data-app-theme="dark"] .metrics-popup-close:hover {
   opacity: .78;
   cursor: help;
 }
+
 .catalog-confidence i {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: #9aa9b2;
-  box-shadow: 0 0 0 3px rgba(154, 169, 178, .12);
+  box-shadow: 0 0 0 3px rgba(154, 169, 178, 0.12);
 }
-.catalog-confidence--high i { background: #18a781; box-shadow: 0 0 0 3px rgba(24, 167, 129, .13); }
-.catalog-confidence--medium i { background: #e4a126; box-shadow: 0 0 0 3px rgba(228, 161, 38, .13); }
-.catalog-confidence--low i { background: #9aa9b2; }
+
+.catalog-confidence--high i {
+  background: #18a781;
+  box-shadow: 0 0 0 3px rgba(24, 167, 129, 0.13);
+}
+
+.catalog-confidence--medium i {
+  background: #e4a126;
+  box-shadow: 0 0 0 3px rgba(228, 161, 38, 0.13);
+}
+
+.catalog-confidence--low i {
+  background: #9aa9b2;
+}
+
 .catalog-description {
   display: block;
   max-width: 330px;
@@ -13722,30 +13985,27 @@ html[data-app-theme="dark"] .metrics-popup-close:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.gene-catalog-results-card .catalog-table-top,
-.gene-catalog-results-card .catalog-table-bottom {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  color: var(--app-muted-color, #627786);
+
+.catalog-floating-tooltip {
+  position: fixed;
+  z-index: 10050;
+  width: 310px;
+  max-width: calc(100vw - 24px);
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: #243746;
+  box-shadow: 0 10px 28px rgba(24, 42, 58, 0.24);
+  color: #fff;
   font-size: 11px;
+  font-weight: 500;
+  line-height: 1.45;
+  pointer-events: none;
 }
-.gene-catalog-results-card .catalog-table-top { margin: 3px 0 9px; }
-.gene-catalog-results-card .catalog-table-bottom { margin-top: 11px; }
-.gene-catalog-results-card .dataTables_filter input,
-.gene-catalog-results-card .dataTables_length select {
-  min-height: 31px;
-  border: 1px solid rgba(58, 95, 116, .2);
-  border-radius: 8px;
-  background: var(--app-panel-bg, #fff);
-  color: var(--app-text-color, #243746);
-}
-.catalog-floating-tooltip { position: fixed; z-index: 10050; width: 310px; max-width: calc(100vw - 24px); padding: 10px 12px; border-radius: 9px; background: #243746; box-shadow: 0 10px 28px rgba(24, 42, 58, .24); color: #fff; font-size: 11px; font-weight: 500; line-height: 1.45; pointer-events: none; }
+
 .catalog-row-action {
   min-height: 30px;
   padding: 5px 8px;
-  border: 1px solid rgba(58, 95, 116, .2);
+  border: 1px solid rgba(58, 95, 116, 0.2);
   border-radius: 8px;
   background: var(--app-panel-bg, #fff);
   color: var(--app-text-color, #405564);
@@ -13753,8 +14013,14 @@ html[data-app-theme="dark"] .metrics-popup-close:hover {
   font-weight: 720;
   white-space: nowrap;
 }
+
 .catalog-row-action:hover,
-.catalog-row-action:focus-visible { border-color: #18bc9c; color: #117b6c; outline: none; }
+.catalog-row-action:focus-visible {
+  border-color: #18bc9c;
+  color: #117b6c;
+  outline: none;
+}
+
 .catalog-selection-bar {
   display: flex;
   min-height: 46px;
@@ -13764,31 +14030,116 @@ html[data-app-theme="dark"] .metrics-popup-close:hover {
   margin-bottom: 10px;
   border: 1px solid var(--app-panel-border, #dbe5e8);
   border-radius: 11px;
-  background: rgba(24, 188, 156, .045);
+  background: rgba(24, 188, 156, 0.045);
 }
-.catalog-selection-bar.is-empty { color: var(--app-muted-color, #627786); font-size: 11px; }
-.catalog-selection-copy { display: flex; margin-right: auto; flex-direction: column; color: var(--app-muted-color, #627786); font-size: 10px; }
-.catalog-selection-copy strong { color: var(--app-text-color, #243746); font-size: 12px; }
-.catalog-cross-action { border-color: rgba(24, 188, 156, .3); background: rgba(24, 188, 156, .1); color: #117b6c; }
-.catalog-cross-action.disabled { opacity: .48; }
-.catalog-selection-note { max-width: 310px; color: var(--app-muted-color, #627786); font-size: 10px; }
-.catalog-selection-note.is-warning { color: #9a6410; }
+
+.catalog-selection-bar.is-empty {
+  color: var(--app-muted-color, #627786);
+  font-size: 11px;
+}
+
+.catalog-selection-copy {
+  display: flex;
+  margin-right: auto;
+  flex-direction: column;
+  color: var(--app-muted-color, #627786);
+  font-size: 10px;
+}
+
+.catalog-selection-copy strong {
+  color: var(--app-text-color, #243746);
+  font-size: 12px;
+}
+
+.catalog-cross-action {
+  border-color: rgba(24, 188, 156, 0.3);
+  background: rgba(24, 188, 156, 0.1);
+  color: #117b6c;
+}
+
+.catalog-cross-action.disabled {
+  opacity: .48;
+}
+
+.catalog-selection-note {
+  max-width: 310px;
+  color: var(--app-muted-color, #627786);
+  font-size: 10px;
+}
+
+.catalog-selection-note.is-warning {
+  color: #9a6410;
+}
+
+.gene-catalog-results-card .catalog-table-top,
+.gene-catalog-results-card .catalog-table-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--app-muted-color, #627786);
+  font-size: 11px;
+}
+
+.gene-catalog-results-card .catalog-table-top {
+  margin: 3px 0 9px;
+}
+
+.gene-catalog-results-card .catalog-table-bottom {
+  margin-top: 11px;
+}
+
+.gene-catalog-results-card .dataTables_filter input,
+.gene-catalog-results-card .dataTables_length select {
+  min-height: 31px;
+  border: 1px solid rgba(58, 95, 116, 0.2);
+  border-radius: 8px;
+  background: var(--app-panel-bg, #fff);
+  color: var(--app-text-color, #243746);
+}
 
 html[data-app-theme="dark"] .gene-catalog-filterbar,
-html[data-app-theme="dark"] .gene-catalog-table thead th { background: rgba(255, 255, 255, .035); }
-html[data-app-theme="dark"] .catalog-organism-icon { background: rgba(255, 255, 255, .06); }
-html[data-app-theme="dark"] .catalog-badge--exact { color: #72dac5; }
-html[data-app-theme="dark"] .catalog-badge--normalized_basic,
-html[data-app-theme="dark"] .catalog-badge--normalized_strict { color: #8bb2ff; }
-html[data-app-theme="dark"] .catalog-badge--prefix { color: #f0bd65; }
-html[data-app-theme="dark"] .catalog-badge--contains { color: #c4a8fa; }
-@media (max-width: 900px) {
-  .gene-catalog-summary-strip { grid-template-columns: repeat(2, minmax(120px, 1fr)); }
-  .gene-catalog-filterbar { align-items: stretch; flex-wrap: wrap; }
-  .gene-catalog-filterbar .form-group { flex: 1 1 145px; }
-  .gene-catalog-filterbar .checkbox { width: 100%; margin: 3px 0 0; }
+html[data-app-theme="dark"] .gene-catalog-table thead th {
+  background: rgba(255, 255, 255, 0.035);
 }
 
+html[data-app-theme="dark"] .catalog-organism-icon {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+html[data-app-theme="dark"] .catalog-badge--exact {
+  color: #72dac5;
+}
+
+html[data-app-theme="dark"] .catalog-badge--normalized_basic,
+html[data-app-theme="dark"] .catalog-badge--normalized_strict {
+  color: #8bb2ff;
+}
+
+html[data-app-theme="dark"] .catalog-badge--prefix {
+  color: #f0bd65;
+}
+
+html[data-app-theme="dark"] .catalog-badge--contains {
+  color: #c4a8fa;
+}
+
+@media (max-width: 900px) {
+  .gene-catalog-summary-strip {
+    grid-template-columns: repeat(2, minmax(120px, 1fr));
+  }
+  .gene-catalog-filterbar {
+    align-items: stretch;
+    flex-wrap: wrap;
+  }
+  .gene-catalog-filterbar .form-group {
+    flex: 1 1 145px;
+  }
+  .gene-catalog-filterbar .checkbox {
+    width: 100%;
+    margin: 3px 0 0;
+  }
+}
 
 html[data-colorblind-mode="true"][data-app-theme="dark"] {
   /* Focus states in dark mode */
@@ -15126,8 +15477,8 @@ html[data-app-theme="dark"] .plot-card-footer .footer-item.footer-item-papers + 
     width: 100% !important;
     max-width: 100% !important;
     min-width: 0;
-    height: 100dvh;
     height: 100vh;
+    height: 100dvh;
     border-radius: 0;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
@@ -15255,17 +15606,39 @@ html[data-app-theme="dark"] .plot-card-footer .footer-item.footer-item-papers + 
   .app-sidebar {
     border-radius: 16px;
   }
+  .app-sidebar .app-brand,
+.app-sidebar .app-brand-text {
+    gap: 6px;
+  }
+  .app-sidebar .app-brand-logo {
+    width: 32px;
+    height: 32px;
+  }
+  .app-sidebar .app-brand-title {
+    font-size: 27px;
+  }
+  .app-sidebar .app-brand-divider {
+    height: 30px;
+  }
   .app-main-pane {
     padding: 6px;
     border-radius: 16px;
   }
-  /* Card headers: more compact */
+  /* Card headers: keep exact single-row height and horizontal scroll rails on phones */
   .card-header {
     padding: 8px 10px !important;
+  }
+  .plot-transcript-card > .card-header.plot-card-header-shell.has-header-overflow {
+    padding-left: 0 !important;
+    padding-right: 0 !important;
   }
   .card-header .btn {
     font-size: 10px !important;
     padding: 2px 6px !important;
+  }
+  .plot-card-actions .db-link-badge,
+.plot-card-actions .btn {
+    min-height: 22px;
   }
   /* Plot cards: scrollable container on small phones — do NOT override
      ggiraph internal dimensions; the library must set its own sizes. */
@@ -15273,24 +15646,7 @@ html[data-app-theme="dark"] .plot-card-footer .footer-item.footer-item-papers + 
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
   }
-  /* Footer metrics: readable text with wrapping */
-  .plot-card-footer {
-    height: auto !important;
-    min-height: 28px;
-    line-height: 1.3 !important;
-    padding: 4px 0 !important;
-  }
-  .plot-card-footer-scroll {
-    padding: 0 8px;
-    overflow-x: visible;
-  }
-  .plot-card-footer .footer-row {
-    flex-wrap: wrap;
-    min-width: 0;
-    width: 100%;
-    white-space: normal;
-    gap: 2px 8px;
-  }
+  /* Footer metrics: keep constant single-row height with horizontal arrow scroll */
   .plot-card-footer .footer-label,
 .plot-card-footer .footer-value,
 .plot-card-footer .footer-base-pct {
@@ -17322,6 +17678,36 @@ html[data-app-theme="dark"] .app-status-popup-current-label {
   overflow-wrap: anywhere;
 }
 
+.partial-gene-suggestion-body {
+  min-width: 0;
+}
+
+.partial-gene-suggestion-body > label {
+  display: block;
+  margin: 0;
+  cursor: pointer;
+}
+
+.gene-match-plot-label-row {
+  align-items: center;
+  margin-top: 8px;
+  border-top: 1px solid #E5ECEF;
+}
+
+.gene-match-plot-label-row label {
+  margin: 0;
+}
+
+.partial-gene-plot-label {
+  justify-self: end;
+  max-width: 100%;
+  padding: 2px 4px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  background-color: transparent;
+  cursor: pointer;
+}
+
 .gene-match-detail-value--mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 9.5px;
@@ -17909,6 +18295,11 @@ button.mobile-ctx-hamburger::-moz-focus-inner {
 #plot-container,
 #ortho-plot-container {
   min-width: 100%;
+}
+
+/* Comparison views retain their shared horizontal scroll area. */
+.plots-zoom-wrap :is(#homo-aligned-card-shell, #homo-pip-card-shell, #homo-multipip-card-shell,   #ortho-aligned-card-shell, #ortho-pip-card-shell, #ortho-multipip-card-shell) {
+  width: var(--plot-drawing-width, 100%) !important;
   transition: width 0.2s ease;
 }
 
@@ -22426,6 +22817,14 @@ html[data-app-theme="dark"] .genomic-neighbor-details dd {
   z-index: 1;
 }
 
+.summary-context-section.has-open-scope > .shiny-html-output {
+  z-index: 100;
+}
+
+.summary-context-section.has-open-scope > .result-workspace-subheader {
+  z-index: 1;
+}
+
 .summary-cross-species-scope[open],
 .summary-cross-species-scope[open] .summary-cross-species-scope-panel {
   z-index: 110;
@@ -22445,11 +22844,10 @@ html[data-app-theme="dark"] .genomic-neighbor-details dd {
 .result-workspace-subheader {
   position: relative;
   z-index: 2;
-  height: 48px;
   min-height: 48px;
-  max-height: 48px;
   box-sizing: border-box;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -22472,6 +22870,7 @@ html[data-app-theme="dark"] .genomic-neighbor-details dd {
 
 .result-workspace-navigation {
   flex: 1 1 auto;
+  flex-wrap: wrap;
   gap: 7px;
 }
 
@@ -22546,6 +22945,7 @@ html[data-app-theme="dark"] .genomic-neighbor-details dd {
 }
 
 .result-workspace-tabs {
+  flex-wrap: wrap;
   gap: 3px;
   padding: 2px;
   border: 1px solid rgba(133, 157, 176, 0.22);
@@ -22628,7 +23028,8 @@ html[data-app-theme="dark"] .genomic-neighbor-details dd {
 }
 
 .result-workspace-tools {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 5px;
 }
@@ -23082,30 +23483,12 @@ html[data-app-theme="dark"] .result-workspace-table-body {
 
 @media (max-width: 1180px) {
   .result-workspace-subheader {
-    align-items: center;
-    flex-direction: row;
     gap: 5px;
-  }
-  .result-workspace-navigation {
-    width: auto;
-    min-width: 0;
-    overflow: hidden;
-  }
-  .result-workspace-tools {
-    width: auto;
-    flex: 0 0 auto;
-    justify-content: flex-end;
   }
   .result-workspace-nav-button,
 .result-workspace-tool-trigger {
     padding-inline: 7px;
     font-size: 10.5px;
-  }
-  #ortho_result_workspace_subheader[data-active-view="alignment"] {
-    height: 86px;
-    min-height: 86px;
-    max-height: 86px;
-    flex-wrap: wrap;
   }
   #ortho_result_workspace_subheader[data-active-view="alignment"] .result-workspace-alignment-methods {
     order: 3;
@@ -23121,38 +23504,19 @@ html[data-app-theme="dark"] .result-workspace-table-body {
     width: calc(100% - 12px);
   }
   .result-workspace-subheader {
-    height: 48px;
-    min-height: 48px;
-    max-height: 48px;
     padding: 4px 5px;
     border-radius: 0 0 12px 12px;
   }
-  #ortho_result_workspace_subheader[data-active-view="alignment"] {
-    height: 86px;
-    min-height: 86px;
-    max-height: 86px;
-  }
   .result-workspace-navigation {
-    align-items: center;
-    flex-direction: row;
-    flex: 1 1 auto;
-    min-width: 0;
+    flex-basis: 100%;
   }
   .result-workspace-tabs {
     flex: 1 1 auto;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .result-workspace-tabs::-webkit-scrollbar {
-    display: none;
+    justify-content: space-evenly;
   }
   .result-workspace-nav-button {
     flex: 0 0 auto;
     min-height: 32px;
-  }
-  .result-workspace-tools {
-    flex: 0 0 auto;
-    overflow: visible;
   }
   .result-workspace-menu {
     position: fixed;
@@ -23198,8 +23562,13 @@ html[data-app-theme="dark"] .result-workspace-table-body {
     display: none;
   }
   .result-workspace-tool-trigger {
-    width: 32px;
+    width: 36px;
+    min-height: 36px;
     padding: 0;
+  }
+  .result-workspace-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .result-workspace-tool-chevron {
     display: none;
@@ -23389,3 +23758,4 @@ html[data-app-theme="dark"] .app-catalog-open-link {
     flex-direction: column;
   }
 }
+

@@ -7,6 +7,7 @@ const {
   isUsableExecutable,
   runtimeExecutableCandidates
 } = require("../src/runtime-platform");
+const { allowPrunedFilesInCondaUnpack, quoteRelocatedRWrapperPaths } = require("../src/runtime-relocation");
 
 const desktopRoot = path.resolve(__dirname, "..");
 const repoRoot = path.resolve(desktopRoot, "..");
@@ -71,48 +72,33 @@ function bundledRuntimeRoot() {
   return fs.existsSync(candidate) ? candidate : "";
 }
 
-function allowPrunedFilesInCondaUnpack(unpackPath) {
-  const source = fs.readFileSync(unpackPath, "utf8");
-  const target = source.replace(
-    /^(\s*)update_prefix\(new_path, new_prefix, placeholder, mode=mode\)$/gm,
-    "$1if os.path.exists(new_path):\n$1    update_prefix(new_path, new_prefix, placeholder, mode=mode)"
-  );
-  if (target === source) {
-    throw new Error(`Unable to prepare conda-unpack for: ${unpackPath}`);
-  }
-  fs.writeFileSync(unpackPath, target);
-}
-
 function prepareRelocatedRuntime(sourceRoot) {
   if (!sourceRoot) return { root: "", cleanup: () => {} };
-  const prefix = process.platform === "win32" ? "CGV Runtime á verify-" : "cgv-runtime-verify-";
+  const prefix = process.platform === "win32" ? "CGV Runtime á verify-" : "CGV Desktop verify-";
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   const runtimeRoot = path.join(tempRoot, "runtime");
-  fs.cpSync(sourceRoot, runtimeRoot, { recursive: true, errorOnExist: false });
+  const cleanup = () => fs.rmSync(tempRoot, { recursive: true, force: true });
 
-  if (process.platform === "win32") {
-    return {
-      root: runtimeRoot,
-      cleanup: () => fs.rmSync(tempRoot, { recursive: true, force: true })
-    };
+  try {
+    fs.cpSync(sourceRoot, runtimeRoot, { recursive: true, errorOnExist: false });
+    if (process.platform !== "win32") {
+      const python = path.join(runtimeRoot, "bin", "python");
+      const unpack = path.join(runtimeRoot, "bin", "conda-unpack");
+      if (!isExecutable(python) || !fs.existsSync(unpack)) {
+        throw new Error("Bundled runtime must retain python and conda-unpack for first-run relocation.");
+      }
+      allowPrunedFilesInCondaUnpack(unpack);
+      const result = spawnSync(python, [unpack], { encoding: "utf8" });
+      if (result.status !== 0) {
+        throw new Error(`conda-unpack failed\n${result.stdout || ""}${result.stderr || ""}`);
+      }
+      quoteRelocatedRWrapperPaths(runtimeRoot);
+    }
+  } catch (error) {
+    cleanup();
+    throw error;
   }
-
-  const python = path.join(runtimeRoot, "bin", "python");
-  const unpack = path.join(runtimeRoot, "bin", "conda-unpack");
-  if (!isExecutable(python) || !fs.existsSync(unpack)) {
-    fs.rmSync(tempRoot, { recursive: true, force: true });
-    throw new Error("Bundled runtime must retain python and conda-unpack for first-run relocation.");
-  }
-  allowPrunedFilesInCondaUnpack(unpack);
-  const result = spawnSync(python, [unpack], { encoding: "utf8" });
-  if (result.status !== 0) {
-    fs.rmSync(tempRoot, { recursive: true, force: true });
-    throw new Error(`conda-unpack failed\n${result.stdout || ""}${result.stderr || ""}`);
-  }
-  return {
-    root: runtimeRoot,
-    cleanup: () => fs.rmSync(tempRoot, { recursive: true, force: true })
-  };
+  return { root: runtimeRoot, cleanup };
 }
 
 const preparedRuntime = prepareRelocatedRuntime(bundledRuntimeRoot());
@@ -190,6 +176,7 @@ for (const [name, binary] of Object.entries(binaries)) {
 }
 
 console.log(run(rscript, ["--version"]));
+console.log(run(rscript, ["--vanilla", "-e", 'cat("Rscript expression ok")']));
 for (const [name, binary] of Object.entries(binaries)) {
   console.log(`${name}: ${binary}`);
 }

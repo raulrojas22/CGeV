@@ -208,6 +208,17 @@ missing_cold <- setdiff(oryza_expected_hkt, as.character(oryza_cold$gene_name %|
 assert_true(length(missing_cold) == 0L,
             paste("Cold deterministic Oryza HKT suggestions are missing:", paste(missing_cold, collapse = ", ")))
 
+# Multi-Gene Search groups one row per locus but offers the original spellings for its plot label.
+plot_terms <- find_deterministic_partial_gene_suggestions(
+  oryza_ann, "hkt", file_labels = "Oryza sativa ssp. japonica", det_list = list(oryza_det),
+  max_per_file = Inf, max_total = Inf, preserve_locus_terms = TRUE, base_dir = workspace
+)
+loci <- collapse_partial_gene_suggestions_by_locus(plot_terms, "hkt")
+rice_hkt15 <- loci[loci$local_gene_id == "gene-LOC4327757", , drop = FALSE]
+stopifnot(nrow(rice_hkt15) == 1L,
+          all(c("HKT1;5", "HKT1.5") %in% c(rice_hkt15$gene_name,
+              strsplit(rice_hkt15$alias_names, " | ", fixed = TRUE)[[1L]])))
+
 invisible(build_gff_gene_light_index(oryza_ann))
 oryza_hot <- find_deterministic_partial_gene_suggestions(
   annotation_paths = oryza_ann,

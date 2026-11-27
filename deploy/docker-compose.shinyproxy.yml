@@ -13,6 +13,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./deploy/shinyproxy/application.yml:/opt/shinyproxy/application.yml:ro
+      - ./www/icons/cgev-favicon.ico:/opt/shinyproxy/cgev-favicon.ico:ro
       - ./.env:/opt/shinyproxy/env/cgv.env:ro
     ports:
       - "127.0.0.1:${SHINYPROXY_PORT:-8080}:8080"

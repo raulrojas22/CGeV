@@ -432,7 +432,7 @@ safe_get_json <- function(req, timeout_sec = 10) {
 }
 
 # ------------------------------------------------------------------------------
-# Ensembl Compara orthology evidence
+# Ensembl species names and gene links
 # ------------------------------------------------------------------------------
 
 normalize_ensembl_species_name <- function(organism = NULL, ensembl_species = NULL) {
@@ -455,6 +455,63 @@ normalize_ensembl_species_name <- function(organism = NULL, ensembl_species = NU
     if (length(tokens) < 2L) return("")
     paste(tokens[1:2], collapse = "_")
 }
+
+build_ensembl_gene_link <- function(gene_name, organism, kingdom, gene_attributes = "", gene_meta = NULL) {
+    normalize_ids <- function(ids) {
+        ids <- trimws(as.character(ids))
+        ids <- sub("^gene[:-]", "", ids, ignore.case = TRUE)
+        ids <- sub("^(ENS[A-Z0-9]*G[0-9]+)\\.[0-9]+$", "\\1", ids, ignore.case = TRUE)
+        unique(ids[!is.na(ids) & grepl("^[A-Za-z][A-Za-z0-9._-]*$", ids)])
+    }
+    gene_id_pattern <- paste0(
+        "^(ENS[A-Z0-9]*G[0-9]+|AT[1-5CM]G[0-9]{5}|Zm[0-9]+[A-Z]+[0-9]+|",
+        "Os[0-9]{2}g[0-9]+|BGIOSGA[0-9]+|TraesCS[A-Z0-9]+G[0-9]+(LC)?|",
+        "FBgn[0-9]+|WBGene[0-9]+|Y[A-P][LR][0-9]{3}[CW](-[A-Z])?)$"
+    )
+    attrs <- if (is.na(gene_attributes)) list() else parse_gff_attributes(gene_attributes)
+    local_ids <- normalize_ids(c(attrs$gene_id, attrs$id, attrs$locus_tag, gene_meta$matched_gene_id))
+    native_ids <- local_ids[grepl(gene_id_pattern, local_ids, ignore.case = TRUE)]
+
+    xrefs <- unlist(strsplit(attrs$dbxref %||% character(0), ",", fixed = TRUE), use.names = FALSE)
+    xrefs <- normalize_ids(sub("^(Ensembl(Genomes)?|FlyBase|WormBase):", "", trimws(xrefs), ignore.case = TRUE))
+    xrefs <- xrefs[grepl(gene_id_pattern, xrefs, ignore.case = TRUE)]
+    terms <- gene_meta$local_alias_terms
+    indexed_ids <- terms$query_term_original[which(tolower(terms$term_type) == "ensembl_gene_id")]
+    mapped_ids <- normalize_ids(c(attrs$ensembl_gene_id, xrefs, indexed_ids))
+    gene_id <- if (length(native_ids)) native_ids[1L] else mapped_ids
+    if (length(gene_id) == 1L) {
+        return(list(
+            url = sprintf("https://www.ensembl.org/id/%s?type=gene", utils::URLencode(gene_id, reserved = TRUE)),
+            direct = TRUE
+        ))
+    }
+
+    # The new site's symbol search depends on genomes selected in the browser.
+    # Use the official archive for a search the user can open without that state.
+    archive_divisions <- c(
+        plantae = "plants", plants = "plants", fungi = "fungi", protista = "protists",
+        protists = "protists", metazoa = "metazoa", bacteria = "bacteria", prokaryota = "bacteria"
+    )
+    division <- unname(archive_divisions[tolower(trimws(kingdom))])
+    host <- if (length(division) && !is.na(division)) {
+        paste0("jun2026-", division, ".ensembl.org")
+    } else {
+        "jun2026.archive.ensembl.org"
+    }
+    species <- normalize_ensembl_species_name(organism)
+    if (isTRUE(grepl("^oryza sativa (ssp\\. |subsp\\. )?indica\\b", trimws(organism), ignore.case = TRUE))) {
+        species <- "oryza_indica"
+    }
+    species <- if (nzchar(species)) paste0(toupper(substr(species, 1L, 1L)), substring(species, 2L)) else "Multi"
+    list(
+        url = sprintf("https://%s/%s/Search/Results?q=%s", host, species, utils::URLencode(gene_name, reserved = TRUE)),
+        direct = FALSE
+    )
+}
+
+# ------------------------------------------------------------------------------
+# Ensembl Compara orthology evidence
+# ------------------------------------------------------------------------------
 
 ensembl_compara_division <- function(kingdom = NULL, organism = NULL) {
     txt <- tolower(paste(as.character(kingdom %||% ""), as.character(organism %||% "")))

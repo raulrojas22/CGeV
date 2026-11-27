@@ -420,13 +420,16 @@
     </article>
     <section class="status" aria-live="polite">
       <p id="message">Loading CGeV Desktop...</p>
-      <div class="loader" aria-hidden="true"></div>
+      <div class="loader" id="loader" aria-hidden="true"></div>
       <button class="storage-action" id="choose-storage" type="button">Choose data folder</button>
+      <button class="storage-action" id="show-log" type="button">Open startup log</button>
     </section>
   </main>
   <script>
     const message = document.getElementById("message");
+    const loader = document.getElementById("loader");
     const chooseStorage = document.getElementById("choose-storage");
+    const showLog = document.getElementById("show-log");
     const desktopApi = window.cgvDesktop;
 
     const setMessage = (text) => {
@@ -437,7 +440,14 @@
     if (desktopApi) {
       desktopApi.onStatus((payload) => {
         if (payload.phase !== "log") setMessage(payload.message);
+        const isTerminalError = payload.phase === "error" || payload.phase === "stopped";
+        loader.style.display = isTerminalError || payload.phase === "storage-required" ? "none" : "block";
         chooseStorage.style.display = payload.phase === "storage-required" ? "inline-flex" : "none";
+        showLog.style.display = isTerminalError ? "inline-flex" : "none";
+      });
+
+      showLog.addEventListener("click", () => {
+        desktopApi.showStartupLog();
       });
 
       chooseStorage.addEventListener("click", async () => {
