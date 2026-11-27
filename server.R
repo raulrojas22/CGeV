@@ -3461,7 +3461,7 @@
                         ),
                         inherit.aes = FALSE,
                         color    = axis_color,
-                        size     = 3.0,
+                        size     = 3.2,
                         fontface = "bold"
                     )
                 }
@@ -3473,7 +3473,7 @@
                 label    = locus_label,
                 hjust    = 0.5,
                 vjust    = 1,
-                size     = 3.8,
+                size     = 4.2,
                 fontface = "bold",
                 color    = axis_color
             ) +
@@ -7634,6 +7634,40 @@
         list2env(list(`%||%` = null_helper), parent = baseenv())
     })
 
+    build_plot_card_header <- function(header_row, bg_col = "#E7E7E8", fg_col = "black", padding_css = "10px 15px") {
+        div(
+            class = "card-header plot-card-header-shell",
+            style = sprintf("background-color:%s; color:%s; padding:%s;", bg_col, fg_col, padding_css),
+            tags$button(
+                type = "button",
+                class = "plot-card-header-nav plot-card-header-nav-prev",
+                title = "Scroll header left",
+                `aria-label` = "Scroll header left",
+                `aria-hidden` = "true",
+                tabindex = "-1",
+                disabled = NA,
+                span(class = "plot-card-header-nav-icon", `aria-hidden` = "true", HTML("&#x2039;"))
+            ),
+            div(
+                class = "plot-card-header-scroll",
+                role = "region",
+                `aria-label` = "Gene card header",
+                tabindex = "-1",
+                header_row
+            ),
+            tags$button(
+                type = "button",
+                class = "plot-card-header-nav plot-card-header-nav-next",
+                title = "Scroll header right",
+                `aria-label` = "Scroll header right",
+                `aria-hidden` = "true",
+                tabindex = "-1",
+                disabled = NA,
+                span(class = "plot-card-header-nav-icon", `aria-hidden` = "true", HTML("&#x203A;"))
+            )
+        )
+    }
+
     build_plot_card_footer <- function(output_id) {
         div(
             class = "plot-card-footer",
@@ -8701,6 +8735,14 @@
         # expensive per-plot metric recomputation on every UI invalidation.
         if (identical(mode, "load")) {
             return(ids_chr)
+        }
+        if (identical(mode, "taxonomic")) {
+            return(order_plot_ids_taxonomically(
+                ids = ids_chr,
+                organism_map = organism_map,
+                reference_id = NULL,
+                titles_map = titles_map
+            ))
         }
 
         metrics <- build_plot_sort_metrics(
@@ -10106,8 +10148,8 @@
 
         s <- max(0, min(1, (gene_start - 1) / chr_len))
         e <- max(s, min(1, gene_end / chr_len))
-        min_schematic_width <- 88
-        max_schematic_width <- 138
+        min_schematic_width <- 74
+        max_schematic_width <- 112
         chr_ratio <- max(0, min(1, chr_len / chr_max_len))
         schematic_width <- as.integer(round(min_schematic_width + (max_schematic_width - min_schematic_width) * chr_ratio))
         schematic_width <- max(min_schematic_width, min(max_schematic_width, schematic_width))
@@ -10128,8 +10170,9 @@
         )
 
         div(
+            class = "plot-card-chr-map",
             title = gene_name_clean,
-            style = "flex:0 0 auto; margin-left: 4px;",
+            style = "flex:0 1 auto; margin-left: 4px;",
             div(
                 style = sprintf("position:relative; width:%dpx; height:16px;", schematic_width),
                 tags$svg(
@@ -11364,7 +11407,7 @@
 	        }
 
 	        order_mode <- tolower(trimws(as.character(input$ortho_aligned_track_order %||% "similarity_chain")))
-	        if (!order_mode %in% c("similarity_chain", "load", "organism", "reverse", "manual")) {
+	        if (!order_mode %in% c("similarity_chain", "taxonomic", "load", "organism", "reverse", "manual")) {
 	            order_mode <- "similarity_chain"
 	        }
 	        if (identical(order_mode, "manual")) {
@@ -11383,6 +11426,14 @@
 
 	        titles_map <- tryCatch(titlesOrthologous(), error = function(e) list())
 	        org_map <- tryCatch(organismInfoOrthologous(), error = function(e) list())
+	        if (identical(order_mode, "taxonomic")) {
+	            return(order_plot_ids_taxonomically(
+	                ids = ids,
+	                organism_map = org_map,
+	                reference_id = if (nzchar(anchor_id)) anchor_id else NULL,
+	                titles_map = titles_map
+	            ))
+	        }
 	        tax_meta <- lapply(ids, function(id_chr) build_taxonomy_proxy_local(tryCatch(org_map[[id_chr]], error = function(e) NULL)))
 	        names(tax_meta) <- ids
 	        if (identical(order_mode, "organism")) {
@@ -11553,7 +11604,7 @@
 	            return(ids)
 	        }
 	        order_mode <- tolower(trimws(as.character(input$ortho_aligned_track_order %||% "similarity_chain")))
-	        if (!order_mode %in% c("similarity_chain", "load", "organism", "reverse", "manual")) {
+	        if (!order_mode %in% c("similarity_chain", "taxonomic", "load", "organism", "reverse", "manual")) {
 	            order_mode <- "similarity_chain"
 	        }
 	        auto_ids <- as.character(autoAlignedOrderedPlotIdsOrthologous() %||% ids)
@@ -11589,8 +11640,21 @@
 	            ref_id <- ids[[1]]
 	        }
 	        order_mode <- tolower(trimws(as.character(input$ortho_pip_track_order %||% "load")))
-	        if (!order_mode %in% c("load", "organism", "similarity")) {
+	        if (identical(order_mode, "similarity")) {
+	            order_mode <- "taxonomic"
+	        }
+	        if (!order_mode %in% c("load", "taxonomic", "organism")) {
 	            order_mode <- "load"
+	        }
+	        if (identical(order_mode, "taxonomic") && length(ids) > 1L) {
+	            org_map <- tryCatch(organismInfoOrthologous(), error = function(e) list())
+	            titles_map <- tryCatch(titlesOrthologous(), error = function(e) list())
+	            return(order_plot_ids_taxonomically(
+	                ids = ids,
+	                organism_map = org_map,
+	                reference_id = ref_id,
+	                titles_map = titles_map
+	            ))
 	        }
 	        query_ids <- ids[ids != ref_id]
 	        if (identical(order_mode, "organism") && length(query_ids) > 1L) {
@@ -12101,8 +12165,21 @@
 	            ref_id <- ids[[1]]
 	        }
 	        order_mode <- tolower(trimws(as.character(input$ortho_multipip_track_order %||% "load")))
-	        if (!order_mode %in% c("load", "organism", "similarity")) {
+	        if (identical(order_mode, "similarity")) {
+	            order_mode <- "taxonomic"
+	        }
+	        if (!order_mode %in% c("load", "taxonomic", "organism")) {
 	            order_mode <- "load"
+	        }
+	        if (identical(order_mode, "taxonomic") && length(ids) > 1L) {
+	            org_map <- tryCatch(organismInfoOrthologous(), error = function(e) list())
+	            titles_map <- tryCatch(titlesOrthologous(), error = function(e) list())
+	            return(order_plot_ids_taxonomically(
+	                ids = ids,
+	                organism_map = org_map,
+	                reference_id = ref_id,
+	                titles_map = titles_map
+	            ))
 	        }
 	        query_ids <- ids[ids != ref_id]
 	        if (identical(order_mode, "organism") && length(query_ids) > 1L) {
@@ -21089,6 +21166,7 @@
                 class = "btn btn-download sequence-download-button dropdown-toggle",
                 style = btn_style,
                 `data-bs-toggle` = "dropdown",
+                `data-bs-popper-config` = '{"strategy":"fixed"}',
                 `aria-haspopup` = "true",
                 `aria-expanded` = "false",
                 if (isTRUE(compact)) "FASTA" else "Download FASTA",
@@ -21155,9 +21233,8 @@
 
         # ── Shared helper: compact transcript card header ───────────────────────
         make_tx_header_homo <- function(badge_ui, bg_col = "#E7E7E8", fg_col = "black") {
-            div(
-                class = "card-header",
-                style = sprintf("background-color:%s; color:%s; padding:7px 15px;", bg_col, fg_col),
+            build_plot_card_header(
+                bg_col = bg_col, fg_col = fg_col, padding_css = "7px 15px",
                 div(
                     class = "plot-card-header-row",
                     div(
@@ -21199,9 +21276,8 @@
                 `data-transcript-id` = tx_title,
                 `data-gene-name` = gene_title,
                 `data-organism-name` = org_name,
-                div(
-                    class = "card-header",
-                    style = "background-color:#E7E7E8; color:black; padding:10px 15px;",
+                build_plot_card_header(
+                    bg_col = "#E7E7E8", fg_col = "black", padding_css = "10px 15px",
                     div(
                         class = "plot-card-header-row plot-card-header-row-full",
                         div(
@@ -21212,11 +21288,17 @@
                                     tags$img(src = org_icon,
                                         alt = if (nzchar(org_name)) org_name else "Organism",
                                         style = "width:20px; height:20px; border-radius:50%; object-fit:contain; flex:0 0 20px; background:#f0f4f3;"),
-                                    span(style = "display:inline-block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-style:italic; font-weight:600; color:inherit; font-size:14px;",
-                                        if (nzchar(org_name)) org_name else "Organism"),
+                                    span(
+                                        title = if (nzchar(org_name)) org_name else "Organism",
+                                        style = "display:inline-block; flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-style:italic; font-weight:600; color:inherit; font-size:14px;",
+                                        if (nzchar(org_name)) org_name else "Organism"
+                                    ),
                                     span(style = "color:#8292A1; margin:0 4px; font-size:14px; font-weight:300; flex:0 0 auto;", "|"),
-                                    span(style = "display:inline-block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; font-size:14px; font-weight:600;",
-                                        paste0("Gene: ", gene_title)),
+                                    span(
+                                        title = paste0("Gene: ", gene_title),
+                                        style = "display:inline-block; flex:0 0 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; font-size:14px; font-weight:600;",
+                                        paste0("Gene: ", gene_title)
+                                    ),
                                     alias_evidence_ui
                                 )
                             ),
@@ -21311,9 +21393,8 @@
             `data-transcript-id` = tx_title,
             `data-gene-name` = gene_title,
             `data-organism-name` = org_name,
-            div(
-                class = "card-header",
-                style = "background-color:#E7E7E8; color:black; padding:10px 15px;",
+            build_plot_card_header(
+                bg_col = "#E7E7E8", fg_col = "black", padding_css = "10px 15px",
                 div(
                     class = "plot-card-header-row plot-card-header-row-full",
                     div(
@@ -21324,11 +21405,17 @@
                                 tags$img(src = org_icon,
                                     alt = if (nzchar(org_name)) org_name else "Organism",
                                     style = "width:20px; height:20px; border-radius:50%; object-fit:contain; flex:0 0 20px; background:#f0f4f3;"),
-                                span(style = "display:inline-block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-style:italic; font-weight:600; color:inherit; font-size:14px;",
-                                    if (nzchar(org_name)) org_name else "Organism"),
+                                span(
+                                    title = if (nzchar(org_name)) org_name else "Organism",
+                                    style = "display:inline-block; flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-style:italic; font-weight:600; color:inherit; font-size:14px;",
+                                    if (nzchar(org_name)) org_name else "Organism"
+                                ),
                                 span(style = "color:#8292A1; margin:0 4px; font-size:14px; font-weight:300; flex:0 0 auto;", "|"),
-                                span(style = "display:inline-block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; font-size:14px; font-weight:600;",
-                                    paste0("Gene: ", gene_title)),
+                                span(
+                                    title = paste0("Gene: ", gene_title),
+                                    style = "display:inline-block; flex:0 0 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; font-size:14px; font-weight:600;",
+                                    paste0("Gene: ", gene_title)
+                                ),
                                 alias_evidence_ui
                             )
                         ),
@@ -21625,6 +21712,7 @@
     }
 
     append_homologous_cards_dom <- function(ids_chr = character(0)) {
+        try(removeUI(selector = "#homo-plot-cards-container > .figure-studio-ephemeral-card", multiple = TRUE, immediate = TRUE), silent = TRUE)
         append_t0 <- app_perf_now()
         append_stage_t0 <- append_t0
         append_run <- tryCatch(isolate(homoPlotTimingTracker())$run, error = function(e) NULL)
@@ -24283,9 +24371,8 @@
         )
         # ── Shared helper: compact transcript card header ───────────────────────
         make_tx_header_ortho <- function(badge_ui, bg_col = "#E7E7E8", fg_col = "black") {
-            div(
-                class = "card-header",
-                style = sprintf("background-color:%s; color:%s; padding:7px 15px;", bg_col, fg_col),
+            build_plot_card_header(
+                bg_col = bg_col, fg_col = fg_col, padding_css = "7px 15px",
                 div(
                     class = "plot-card-header-row",
                     div(
@@ -24327,9 +24414,8 @@
                 `data-transcript-id` = tx_title,
                 `data-gene-name` = gene_title,
                 `data-organism-name` = org_name,
-                div(
-                    class = "card-header",
-                    style = "background-color:#E7E7E8; color:black; padding:10px 15px;",
+                build_plot_card_header(
+                    bg_col = "#E7E7E8", fg_col = "black", padding_css = "10px 15px",
                     div(
                         class = "plot-card-header-row plot-card-header-row-full",
                         div(
@@ -24340,11 +24426,17 @@
                                     tags$img(src = org_icon,
                                         alt = if (nzchar(org_name)) org_name else "Organism",
                                         style = "width:20px; height:20px; border-radius:50%; object-fit:contain; flex:0 0 20px; background:#f0f4f3;"),
-                                    span(style = "display:inline-block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-style:italic; font-weight:600; color:inherit; font-size:14px;",
-                                        if (nzchar(org_name)) org_name else "Organism"),
+                                    span(
+                                        title = if (nzchar(org_name)) org_name else "Organism",
+                                        style = "display:inline-block; flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-style:italic; font-weight:600; color:inherit; font-size:14px;",
+                                        if (nzchar(org_name)) org_name else "Organism"
+                                    ),
                                     span(style = "color:#8292A1; margin:0 4px; font-size:14px; font-weight:300; flex:0 0 auto;", "|"),
-                                    span(style = "display:inline-block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; font-size:14px; font-weight:600;",
-                                        paste0("Gene: ", gene_title)),
+                                    span(
+                                        title = paste0("Gene: ", gene_title),
+                                        style = "display:inline-block; flex:0 0 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; font-size:14px; font-weight:600;",
+                                        paste0("Gene: ", gene_title)
+                                    ),
                                     alias_evidence_ui
                                 )
                             ),
@@ -24439,9 +24531,8 @@
             `data-transcript-id` = tx_title,
             `data-gene-name` = gene_title,
             `data-organism-name` = org_name,
-            div(
-                class = "card-header",
-                style = "background-color:#E7E7E8; color:black; padding:10px 15px;",
+            build_plot_card_header(
+                bg_col = "#E7E7E8", fg_col = "black", padding_css = "10px 15px",
                 div(
                     class = "plot-card-header-row plot-card-header-row-full",
                     div(
@@ -24452,11 +24543,17 @@
                                 tags$img(src = org_icon,
                                     alt = if (nzchar(org_name)) org_name else "Organism",
                                     style = "width:20px; height:20px; border-radius:50%; object-fit:contain; flex:0 0 20px; background:#f0f4f3;"),
-                                span(style = "display:inline-block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-style:italic; font-weight:600; color:inherit; font-size:14px;",
-                                    if (nzchar(org_name)) org_name else "Organism"),
+                                span(
+                                    title = if (nzchar(org_name)) org_name else "Organism",
+                                    style = "display:inline-block; flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-style:italic; font-weight:600; color:inherit; font-size:14px;",
+                                    if (nzchar(org_name)) org_name else "Organism"
+                                ),
                                 span(style = "color:#8292A1; margin:0 4px; font-size:14px; font-weight:300; flex:0 0 auto;", "|"),
-                                span(style = "display:inline-block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; font-size:14px; font-weight:600;",
-                                    paste0("Gene: ", gene_title)),
+                                span(
+                                    title = paste0("Gene: ", gene_title),
+                                    style = "display:inline-block; flex:0 0 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; font-size:14px; font-weight:600;",
+                                    paste0("Gene: ", gene_title)
+                                ),
                                 alias_evidence_ui
                             )
                         ),
@@ -24570,6 +24667,7 @@
 	                        label    = NULL,
 	                        choices  = c(
 	                            "Biological chain (recommended)" = "similarity_chain",
+	                            "Taxonomic (NCBI lineage)"       = "taxonomic",
 	                            "Loaded order"                   = "load",
 	                            "Organism A-Z"                   = "organism",
 	                            "Reverse current"                = "reverse",
@@ -24682,8 +24780,8 @@
                             label = NULL,
                             choices = c(
                                 "Loaded order" = "load",
-                                "Organism A-Z" = "organism",
-                                "Similarity to reference (planned)" = "similarity"
+                                "Taxonomic (NCBI lineage)" = "taxonomic",
+                                "Organism A-Z" = "organism"
                             ),
                             selected = "load",
                             width = "100%"
@@ -24836,8 +24934,8 @@
                             label = NULL,
                             choices = c(
                                 "Loaded order" = "load",
-                                "Organism A-Z" = "organism",
-                                "Similarity to reference (planned)" = "similarity"
+                                "Taxonomic (NCBI lineage)" = "taxonomic",
+                                "Organism A-Z" = "organism"
                             ),
                             selected = "load",
                             width = "100%"
@@ -24962,6 +25060,7 @@
     })
 
     append_orthologous_cards_dom <- function(ids_chr = character(0)) {
+        try(removeUI(selector = "#ortho-plot-cards-container > .figure-studio-ephemeral-card", multiple = TRUE, immediate = TRUE), silent = TRUE)
         ids_chr <- as.character(ids_chr %||% character(0))
         ids_chr <- ids_chr[nzchar(ids_chr)]
         if (length(ids_chr) == 0L) {
@@ -25575,6 +25674,75 @@
         process_isoform_expand_request(input$isoform_expand_request)
     }, ignoreInit = TRUE)
 
+    # Keep Figure Studio's Panel Library synchronized with all loaded gene and
+    # transcript structures even when the workspace is parked on Alignment,
+    # Analytics, or Table (where visualization cards are temporarily unmounted).
+    build_figure_studio_result_catalog_items <- function(ctx = c("homo", "ortho")) {
+        ctx <- match.arg(ctx)
+        is_ortho <- identical(ctx, "ortho")
+        ids_sorted <- tryCatch(
+            as.character(if (is_ortho) sortedPlotIdsOrthologous() else sortedPlotIdsHomologous()),
+            error = function(e) character(0)
+        )
+        ids_active <- tryCatch(
+            as.character(if (is_ortho) activePlotIdsOrthologous() else activePlotIdsHomologous()),
+            error = function(e) character(0)
+        )
+        ids_all <- unique(c(ids_sorted, ids_active))
+        ids_all <- ids_all[nzchar(ids_all)]
+        if (length(ids_all) == 0L) return(list())
+
+        titles_map <- tryCatch(if (is_ortho) titlesOrthologous() else titlesHomologous(), error = function(e) list())
+        org_map <- tryCatch(if (is_ortho) organismInfoOrthologous() else organismInfoHomologous(), error = function(e) list())
+        meta_map <- tryCatch(if (is_ortho) plotGeneMetaOrthologous() else plotGeneMetaHomologous(), error = function(e) list())
+        card_prefix <- if (is_ortho) "ortho-card-" else "homo-card-"
+
+        items <- lapply(ids_all, function(pid) {
+            meta <- tryCatch(meta_map[[pid]], error = function(e) NULL)
+            ttl <- as.character(tryCatch(titles_map[[pid]], error = function(e) "") %||% "")
+            org_info <- tryCatch(org_map[[pid]], error = function(e) NULL)
+            org_name <- trimws(as.character(org_info$name %||% meta$organism_scientific %||% ""))
+            gene_title <- trimws(as.character(meta$display_gene_name %||% meta$matched_gene_name %||% extract_title_field(ttl, "Gene") %||% ""))
+            tx_title <- trimws(as.character(extract_title_field(ttl, "Transcript") %||% ""))
+            chr_title <- trimws(as.character(extract_title_field(ttl, "Chr") %||% ""))
+            if (!nzchar(gene_title)) gene_title <- "Gene"
+            is_canonical_card <- !identical(meta$is_canonical, FALSE)
+            is_transcript <- !is_canonical_card
+            title_parts <- c(
+                if (nzchar(org_name)) org_name else NULL,
+                paste0("Gene: ", gene_title),
+                if (is_transcript && nzchar(tx_title)) {
+                    paste0("Transcript: ", tx_title)
+                } else if (!is_transcript && nzchar(chr_title)) {
+                    paste0("Chr: ", chr_title)
+                } else {
+                    NULL
+                }
+            )
+            list(
+                plotId = pid,
+                rootId = paste0(card_prefix, pid),
+                outputId = paste0("plot_", ctx, "_", pid, "-plot"),
+                title = paste(title_parts, collapse = " | "),
+                geneName = gene_title,
+                organismName = org_name,
+                transcriptId = tx_title,
+                isTranscript = isTRUE(is_transcript)
+            )
+        })
+        unname(items)
+    }
+
+    observe({
+        items <- build_figure_studio_result_catalog_items("homo")
+        session$sendCustomMessage("cgv:figure-studio-catalog", list(context = "homo", items = items))
+    })
+
+    observe({
+        items <- build_figure_studio_result_catalog_items("ortho")
+        session$sendCustomMessage("cgv:figure-studio-catalog", list(context = "ortho", items = items))
+    })
+
     # Figure Studio can request one result plot without forcing the user to
     # expand every transcript card. The module renders once while hidden and is
     # returned to its normal lazy/suspended mode after the SVG is captured.
@@ -25598,13 +25766,42 @@
             return(invisible(NULL))
         }
 
+        missing_dom <- isTRUE(evt$missing_dom)
         if (is_ortho) {
-            hydrate_orthologous_isoform_cards(ids_chr)
+            hydrated_now <- hydrate_orthologous_isoform_cards(ids_chr)
+            if (missing_dom) {
+                for (pid in setdiff(ids_chr, hydrated_now)) {
+                    card_ui <- build_orthologous_plot_card_ui(pid)
+                    if (!is.null(card_ui)) {
+                        card_ui <- htmltools::tagAppendAttributes(card_ui, class = "figure-studio-ephemeral-card")
+                        insertUI(
+                            selector = "#ortho-plot-cards-container",
+                            where = "beforeEnd",
+                            ui = card_ui,
+                            immediate = TRUE
+                        )
+                    }
+                }
+            }
             invisible(lapply(ids_chr, instantiate_orthologous_plot_module))
             handles <- tryCatch(isolate(existingPlotsOrthologous()), error = function(e) list())
             card_prefix <- "ortho-card-"
         } else {
-            hydrate_homologous_isoform_cards(ids_chr, anchor_id = ids_chr[[1L]])
+            hydrated_now <- hydrate_homologous_isoform_cards(ids_chr, anchor_id = ids_chr[[1L]])
+            if (missing_dom) {
+                for (pid in setdiff(ids_chr, hydrated_now)) {
+                    card_ui <- build_homologous_plot_card_ui(pid)
+                    if (!is.null(card_ui)) {
+                        card_ui <- htmltools::tagAppendAttributes(card_ui, class = "figure-studio-ephemeral-card")
+                        insertUI(
+                            selector = "#homo-plot-cards-container",
+                            where = "beforeEnd",
+                            ui = card_ui,
+                            immediate = TRUE
+                        )
+                    }
+                }
+            }
             invisible(lapply(ids_chr, instantiate_homologous_plot_module))
             handles <- tryCatch(isolate(existingPlotsHomologous()), error = function(e) list())
             card_prefix <- "homo-card-"
@@ -26421,8 +26618,8 @@
 	                )
 	            )
 	        }
-	        if (!order_mode %in% c("similarity_chain", "manual")) {
-	            return(build_anchor_placeholder("Used in biological/manual order"))
+	        if (!order_mode %in% c("similarity_chain", "taxonomic", "manual")) {
+	            return(build_anchor_placeholder("Used in biological/taxonomic/manual order"))
 	        }
 	        if (length(ids) <= 1L) {
 	            return(build_anchor_placeholder("No anchor available yet"))
@@ -29432,7 +29629,7 @@
                         ),
                         inherit.aes = FALSE,
                         color = axis_color,
-                        size = 3.0,
+                        size = 3.2,
                         fontface = "bold"
                     )
                 }
@@ -29469,7 +29666,7 @@
             # Gene + strand and transcript labels are now embedded in the
             # y-axis multi-line labels (see display_rows$label in the scene).
             # The right-side track_label_df overlay is suppressed here.
-            ggplot2::annotate("text", x = ref_gene_center_disp, y = ref_row_y + 0.50, label = ref_label_main, color = axis_color, size = 4.2, fontface = "bold.italic") +
+            ggplot2::annotate("text", x = ref_gene_center_disp, y = ref_row_y + 0.50, label = ref_label_main, color = axis_color, size = 4.4, fontface = "bold.italic") +
             ggplot2::scale_y_continuous(
                 breaks = display_rows$y,
                 labels = display_rows$label,
@@ -29489,26 +29686,27 @@
                 clip = "on"
             ) +
             ggplot2::labs(x = "Reference locus coordinate system", y = NULL) +
-            ggplot2::theme_minimal(base_size = 12) +
+            ggplot2::theme_minimal(base_size = 12.2) +
             ggplot2::theme(
                 panel.background = ggplot2::element_rect(fill = bg_color, color = NA),
                 plot.background = ggplot2::element_rect(fill = bg_color, color = NA),
                 panel.grid.major.x = ggplot2::element_blank(),
                 panel.grid.minor = ggplot2::element_blank(),
                 panel.grid.major.y = ggplot2::element_blank(),
-                axis.text.x = ggplot2::element_text(color = axis_color, size = 11),
+                axis.text.x = ggplot2::element_text(color = axis_color, size = 11.0),
                 axis.text.y = ggplot2::element_text(
                     color      = axis_color,
-                    size       = 9.5,
+                    size       = 10.5,
                     face       = "bold.italic",
-                    lineheight = 1.2,
+                    lineheight = 1.15,
                     hjust      = 1,
-                    margin     = ggplot2::margin(r = 4, unit = "pt")
+                    margin     = ggplot2::margin(r = 5, unit = "pt")
                 ),
-                axis.title.x = ggplot2::element_text(color = axis_color, size = 12, face = "bold"),
+                axis.title.x = ggplot2::element_text(color = axis_color, size = 11.6, face = "bold"),
                 axis.title.y = ggplot2::element_blank(),
                 axis.line.x  = ggplot2::element_blank(),
-                axis.ticks.x = ggplot2::element_blank()
+                axis.ticks.x = ggplot2::element_blank(),
+                plot.margin  = ggplot2::margin(t = 4, r = 20, b = 4, l = 4, unit = "pt")
             )
 
         pip_exon_hover_n <- if (is.data.frame(exon_hover_df)) as.integer(nrow(exon_hover_df)) else 0L
@@ -29534,8 +29732,8 @@
         )
         safe_girafe(
             ggobj = p,
-            width_svg = 14,
-            height_svg = max(3.6, 1.2 + length(ids) * 0.78),
+            width_svg = 12.2,
+            height_svg = max(3.6, 1.15 + length(ids) * 0.78),
             transport_label = "ortho_pip_blocks",
 	            options = list(
 	                ggiraph::opts_hover(css = ""),
@@ -30165,11 +30363,11 @@
                         ggplot2::theme(
                             axis.text.y = ggplot2::element_text(
                                 color  = axis_color,   # visible, italic
-                                size   = 11,
+                                size   = 11.0,
                                 face   = "bold.italic",
                                 hjust  = 1,
                                 lineheight = 1.15,
-                                margin = ggplot2::margin(r = 4, unit = "pt")
+                                margin = ggplot2::margin(r = 5, unit = "pt")
                             )
                         )
                 )
@@ -30386,14 +30584,14 @@
                     ggplot2::aes(x = x_show_max - 0.004 * x_show_span,
                                  y = y + pip_inset - 0.04, label = "100%"),
                     inherit.aes = FALSE,
-                    color = axis_color, size = 2.5, hjust = 1, vjust = 1
+                    color = axis_color, size = 2.9, hjust = 1, vjust = 1
                 ) +
                 ggplot2::geom_text(
                     data = query_rows,
                     ggplot2::aes(x = x_show_max - 0.004 * x_show_span,
                                  y = y - pip_inset + 0.04, label = "50%"),
                     inherit.aes = FALSE,
-                    color = axis_color, size = 2.5, hjust = 1, vjust = 0
+                    color = axis_color, size = 2.9, hjust = 1, vjust = 0
                 ) +
                 # Layer 7: identity segments (on top of everything).
                 # When there are many visible segments the SVG would be too large
@@ -30473,17 +30671,17 @@
                 ) +
                 ggplot2::scale_color_identity() +
                 ggplot2::labs(x = "Reference locus coordinate system", y = NULL) +
-                ggplot2::theme_minimal(base_size = 12) +
+                ggplot2::theme_minimal(base_size = 12.2) +
                 ggplot2::theme(
                     panel.background  = ggplot2::element_rect(fill = bg_color, color = NA),
                     plot.background   = ggplot2::element_rect(fill = bg_color, color = NA),
                     panel.grid        = ggplot2::element_blank(),
-                    axis.text.y       = ggplot2::element_text(color = axis_color, size = 9.5, face = "bold.italic", hjust = 1, lineheight = 1.2, margin = ggplot2::margin(r = 4, unit = "pt")),
-                    axis.text.x       = ggplot2::element_text(color = axis_color, size = 11),
-                    axis.title.x      = ggplot2::element_text(color = axis_color, size = 12, face = "bold"),
+                    axis.text.y       = ggplot2::element_text(color = axis_color, size = 10.5, face = "bold.italic", hjust = 1, lineheight = 1.15, margin = ggplot2::margin(r = 5, unit = "pt")),
+                    axis.text.x       = ggplot2::element_text(color = axis_color, size = 11.0),
+                    axis.title.x      = ggplot2::element_text(color = axis_color, size = 11.6, face = "bold"),
                     axis.title.y      = ggplot2::element_blank(),
                     axis.ticks        = ggplot2::element_blank(),
-                    plot.margin       = ggplot2::margin(t = -6, r = 0, b = 4, l = 0, unit = "pt")
+                    plot.margin       = ggplot2::margin(t = -6, r = 20, b = 4, l = 4, unit = "pt")
                 )
 
             if (!is.data.frame(segments_df) || nrow(segments_df) == 0L) {
@@ -30511,14 +30709,14 @@
         }
 
         # --- Combine gene panel + identity tracks via patchwork ---
-        gene_h   <- 0.84   # slightly taller reference panel without reopening the inter-panel gap
-        tracks_h <- max(2.0, 1.2 + n_query * 0.95)
+        gene_h   <- 0.86   # slightly taller reference panel without reopening the inter-panel gap
+        tracks_h <- max(2.2, 1.15 + n_query * 0.94)
         combined <- p_gene / p +
             patchwork::plot_layout(heights = c(gene_h, tracks_h)) &
             ggplot2::theme(
                 plot.background  = ggplot2::element_rect(fill = bg_color, color = NA),
                 panel.background = ggplot2::element_rect(fill = bg_color, color = NA),
-                plot.margin      = ggplot2::margin(t = 0, r = 0, b = 0, l = 0, unit = "pt")
+                plot.margin      = ggplot2::margin(t = 0, r = 20, b = 2, l = 4, unit = "pt")
             )
 
         multipip_segment_hover_n <- if (is.data.frame(segments_hover_df)) as.integer(nrow(segments_hover_df)) else 0L
@@ -30538,7 +30736,7 @@
         )
         safe_girafe(
             ggobj      = combined,
-            width_svg  = 14,
+            width_svg  = 12.2,
             height_svg = gene_h + tracks_h,
             transport_label = "ortho_multipip",
             options = list(
@@ -33273,27 +33471,27 @@
         base_bg <- if (dark) "#1A2B3C" else "#FFFFFF"
         base_text <- if (dark) "#D0E4F0" else "#2C3E50"
         grid_col <- if (dark) "#2A3F59" else "#E5EAED"
-        ggplot2::theme_minimal(base_size = 10.2, base_family = "sans") +
+        ggplot2::theme_minimal(base_size = 12.0, base_family = "sans") +
             ggplot2::theme(
                 plot.background = ggplot2::element_rect(fill = base_bg, color = NA),
                 panel.background = ggplot2::element_rect(fill = base_bg, color = NA),
                 panel.grid.major = ggplot2::element_line(color = grid_col, linewidth = 0.28),
                 panel.grid.minor = ggplot2::element_blank(),
                 text = ggplot2::element_text(color = base_text, family = "sans"),
-                axis.text = ggplot2::element_text(color = base_text, size = 8.4),
-                axis.title = ggplot2::element_text(color = base_text, size = 9.1),
+                axis.text = ggplot2::element_text(color = base_text, size = 10.6),
+                axis.title = ggplot2::element_text(color = base_text, size = 11.2),
                 legend.background = ggplot2::element_rect(fill = base_bg, color = NA),
-                legend.text = ggplot2::element_text(color = base_text, size = 8.3),
-                legend.title = ggplot2::element_text(color = base_text, face = "bold", size = 8.4),
+                legend.text = ggplot2::element_text(color = base_text, size = 10.2),
+                legend.title = ggplot2::element_text(color = base_text, face = "bold", size = 10.6),
                 plot.title = ggplot2::element_text(
-                    color = base_text, face = "bold", size = 12.5,
+                    color = base_text, face = "bold", size = 13.8,
                     hjust = 0.5, margin = ggplot2::margin(b = 3)
                 ),
                 plot.subtitle = ggplot2::element_text(
-                    color = if (dark) "#A8C5DA" else "#546E7A", size = 9.8,
+                    color = if (dark) "#A8C5DA" else "#546E7A", size = 10.3,
                     hjust = 0.5, margin = ggplot2::margin(b = 6)
                 ),
-                strip.text = ggplot2::element_text(color = base_text, face = "bold", size = 8.8),
+                strip.text = ggplot2::element_text(color = base_text, face = "bold", size = 10.2),
                 plot.margin = ggplot2::margin(6, 8, 6, 8)
             )
     }
@@ -33336,31 +33534,31 @@
         if (!is.finite(n) || n < 1L) n <- 1L
         if (n <= 8L) {
             return(list(
-                axis_text_size = 8.4,
+                axis_text_size = 10.4,
                 label_width = 58L,
-                per_item = 0.42,
-                max_h = 6.8,
-                heatmap_x_size = 7.4,
+                per_item = 0.46,
+                max_h = 7.4,
+                heatmap_x_size = 8.6,
                 sparse_step = 1L
             ))
         }
         if (n <= 16L) {
             return(list(
-                axis_text_size = 8.0,
+                axis_text_size = 9.4,
                 label_width = 44L,
-                per_item = 0.50,
-                max_h = 9.8,
-                heatmap_x_size = 7.1,
+                per_item = 0.52,
+                max_h = 10.2,
+                heatmap_x_size = 8.0,
                 sparse_step = 1L
             ))
         }
         if (n <= 30L) {
             return(list(
-                axis_text_size = 7.5,
+                axis_text_size = 8.4,
                 label_width = 34L,
                 per_item = 0.60,
                 max_h = 14.0,
-                heatmap_x_size = 6.8,
+                heatmap_x_size = 7.4,
                 sparse_step = 2L
             ))
         }
@@ -33487,33 +33685,47 @@
         )
     }
 
-    analytics_label_panel_width <- function(label_rows) {
+    analytics_label_panel_width <- function(label_rows, text_size = 10.4, main_width = 4.3, width_svg = 7.0) {
         if (is.null(label_rows) || !is.data.frame(label_rows) || nrow(label_rows) == 0L) {
-            return(1.00)
+            return(1.20)
         }
-        max_chars <- max(
+        max_chars <- suppressWarnings(max(
             nchar(as.character(label_rows$gene %||% ""), type = "width"),
             nchar(as.character(label_rows$organism %||% ""), type = "width"),
             na.rm = TRUE
-        )
-        width_val <- 0.72 + (max_chars / 34)
-        max(0.98, min(1.36, width_val))
+        ))
+        if (!is.finite(max_chars) || max_chars <= 0) max_chars <- 12
+        # Reserve actual physical width in inches for the longest gene/species
+        # label so Cross-Species organism names never clip on the left edge.
+        req_in <- max(1.15, (min(max_chars, 28) * 0.60 * text_size + 20) / 72)
+        frac <- min(0.39, max(0.16, req_in / max(as.numeric(width_svg), 4.5)))
+        main_width * frac / (1 - frac)
     }
 
-    analytics_label_panel_plot <- function(label_rows, dark = FALSE, text_size = 8.4) {
+    analytics_label_panel_plot <- function(label_rows, dark = FALSE, text_size = 10.4) {
         if (is.null(label_rows) || !is.data.frame(label_rows) || nrow(label_rows) == 0L) {
             return(NULL)
         }
         base_text <- if (dark) "#D0E4F0" else "#2C3E50"
         bg_fill <- if (dark) "#1A2B3C" else "#FFFFFF"
         org_rows <- label_rows[nzchar(trimws(as.character(label_rows$organism %||% ""))), , drop = FALSE]
+        max_chars <- suppressWarnings(max(
+            nchar(as.character(label_rows$gene %||% ""), type = "width"),
+            nchar(as.character(label_rows$organism %||% ""), type = "width"),
+            na.rm = TRUE
+        ))
+        eff_size <- if (is.finite(max_chars) && max_chars > 26) {
+            max(7.6, text_size * (26 / max_chars))
+        } else {
+            text_size
+        }
 
         p <- ggplot2::ggplot(label_rows, ggplot2::aes(x = 1, y = axis_id)) +
             ggplot2::geom_text(
                 ggplot2::aes(label = gene),
                 hjust = 1,
-                nudge_y = 0.18,
-                size = text_size / 2.9,
+                nudge_y = 0.20,
+                size = eff_size / 2.9,
                 color = base_text,
                 family = "sans",
                 lineheight = 0.95
@@ -33525,7 +33737,7 @@
             ggplot2::theme(
                 plot.background = ggplot2::element_rect(fill = bg_fill, color = NA),
                 panel.background = ggplot2::element_rect(fill = bg_fill, color = NA),
-                plot.margin = ggplot2::margin(6, -18, 6, 8)
+                plot.margin = ggplot2::margin(6, 2, 6, 8)
             )
 
         if (nrow(org_rows) > 0L) {
@@ -33533,8 +33745,8 @@
                 data = org_rows,
                 ggplot2::aes(label = organism),
                 hjust = 1,
-                nudge_y = -0.18,
-                size = max(6.8, text_size - 0.25) / 2.9,
+                nudge_y = -0.20,
+                size = max(6.8, eff_size - 0.30) / 2.9,
                 color = base_text,
                 family = "sans",
                 fontface = "italic",
@@ -33546,10 +33758,7 @@
     }
 
     analytics_compose_with_label_panel <- function(label_plot, main_plot, label_width, main_width) {
-        (label_plot + main_plot + patchwork::plot_layout(widths = c(label_width, main_width))) &
-            ggplot2::theme(
-                plot.margin = ggplot2::margin(6, 8, 6, -34)
-            )
+        label_plot + main_plot + patchwork::plot_layout(widths = c(label_width, main_width))
     }
 
     analytics_girafe_options <- function(hover_css = "opacity:0.88;stroke:white;stroke-width:1.2px;") {
@@ -33915,12 +34124,13 @@
                 ggplot2::theme(
                     axis.text.y = if (use_label_panel) ggplot2::element_blank() else ggplot2::element_text(size = dens$axis_text_size, hjust = 1),
                     axis.ticks.y = ggplot2::element_blank(),
-                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, -16) else ggplot2::margin(6, 8, 6, 8)
+                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, 2) else ggplot2::margin(6, 8, 6, 8)
                 )
 
+            arch_width_svg <- if (use_label_panel) 7.1 else 6.5
             ggobj <- if (use_label_panel) {
                 label_plot <- analytics_label_panel_plot(label_rows, dark = is_dark, text_size = dens$axis_text_size)
-                label_width <- analytics_label_panel_width(label_rows)
+                label_width <- analytics_label_panel_width(label_rows, text_size = dens$axis_text_size, main_width = 4.3, width_svg = arch_width_svg)
                 analytics_compose_with_label_panel(label_plot, p, label_width, 4.3)
             } else {
                 p
@@ -33928,10 +34138,10 @@
 
             safe_girafe(
                 ggobj = ggobj,
-                width_svg = 8.4,
+                width_svg = arch_width_svg,
                 height_svg = analytics_svg_height(
                     n_genes,
-                    min_h = 2.35, max_h = dens$max_h, base = 1.25, per_item = dens$per_item
+                    min_h = 2.45, max_h = dens$max_h, base = 1.35, per_item = dens$per_item
                 ),
                 transport_label = paste0(mode, "_gene_architecture"),
                 bg = if (is_dark) "#1A2B3C" else "#FFFFFF",
@@ -34040,7 +34250,7 @@
                     legend.position = "top",
                     axis.text.y = if (use_label_panel) ggplot2::element_blank() else ggplot2::element_text(size = dens$axis_text_size, hjust = 1),
                     axis.ticks.y = ggplot2::element_blank(),
-                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, -16) else ggplot2::margin(6, 8, 6, 8)
+                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, 2) else ggplot2::margin(6, 8, 6, 8)
                 )
 
             p_bp <- ggplot2::ggplot(
@@ -34068,7 +34278,7 @@
                     legend.position = "top",
                     axis.text.y = ggplot2::element_blank(),
                     axis.ticks.y = ggplot2::element_blank(),
-                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, -12) else ggplot2::margin(6, 8, 6, 8)
+                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, 4) else ggplot2::margin(6, 8, 6, 8)
                 )
 
             h_svg <- analytics_svg_height(
@@ -34086,7 +34296,7 @@
 
             combined <- if (use_label_panel) {
                 label_plot <- analytics_label_panel_plot(label_rows, dark = is_dark, text_size = dens$axis_text_size)
-                label_width <- analytics_label_panel_width(label_rows)
+                label_width <- analytics_label_panel_width(label_rows, text_size = dens$axis_text_size, main_width = 5.2, width_svg = 9.6)
                 analytics_compose_with_label_panel(label_plot, chart_pair, label_width, 5.2)
             } else {
                 chart_pair
@@ -34175,7 +34385,7 @@
                     position = "dodge", width = 0.48,
                     color = bar_border_col, linewidth = 0.35
                 ) +
-                ggplot2::coord_flip(ylim = c(0, 50)) +
+                ggplot2::coord_flip(ylim = c(0, 53)) +
                 ggplot2::scale_x_discrete(labels = if (use_label_panel) NULL else axis_label_map, limits = rev) +
                 ggplot2::scale_fill_manual(values = pal_bases) +
                 ggplot2::scale_y_continuous(
@@ -34190,7 +34400,7 @@
                 ggplot2::theme(
                     axis.text.y = if (use_label_panel) ggplot2::element_blank() else ggplot2::element_text(size = dens$axis_text_size, hjust = 1),
                     axis.ticks.y = ggplot2::element_blank(),
-                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, -16) else ggplot2::margin(6, 8, 6, 8)
+                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, 2) else ggplot2::margin(6, 8, 6, 8)
                 )
 
             # Añadir anotación de GC% por gen
@@ -34202,22 +34412,23 @@
                 ggiraph::geom_text_interactive(
                     data = df_gc,
                     ggplot2::aes(
-                        x = axis_id, y = 47,
+                        x = axis_id, y = 52.5,
                         label = paste0("GC: ", round(GC, 1), "%"),
                         tooltip = paste0("GC: ", round(GC, 2), "%"),
                         data_id = paste0(axis_id, "_gc"),
                         fill = NULL
                     ),
                     hjust = 1,
-                    size = 2.7,
+                    size = 3.75,
                     color = if (is_dark) "#A0C8E0" else "#455A64",
                     fontface = "bold",
                     inherit.aes = FALSE
                 )
 
+            seq_width_svg <- if (use_label_panel) 7.2 else 6.5
             ggobj <- if (use_label_panel) {
                 label_plot <- analytics_label_panel_plot(label_rows, dark = is_dark, text_size = dens$axis_text_size)
-                label_width <- analytics_label_panel_width(label_rows)
+                label_width <- analytics_label_panel_width(label_rows, text_size = dens$axis_text_size, main_width = 4.5, width_svg = seq_width_svg)
                 analytics_compose_with_label_panel(label_plot, p, label_width, 4.5)
             } else {
                 p
@@ -34225,10 +34436,10 @@
 
             safe_girafe(
                 ggobj = ggobj,
-                width_svg = 8.4,
+                width_svg = seq_width_svg,
                 height_svg = analytics_svg_height(
                     n_genes,
-                    min_h = 2.45, max_h = dens$max_h, base = 1.3, per_item = dens$per_item
+                    min_h = 2.55, max_h = dens$max_h, base = 1.4, per_item = dens$per_item
                 ),
                 transport_label = paste0(mode, "_sequence_composition"),
                 bg = if (is_dark) "#1A2B3C" else "#FFFFFF",
@@ -34386,12 +34597,12 @@
                     panel.grid.minor = ggplot2::element_blank(),
                     axis.text.y = if (use_label_panel) ggplot2::element_blank() else ggplot2::element_text(size = dens$axis_text_size, hjust = 1),
                     axis.ticks.y = ggplot2::element_blank(),
-                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, -16) else ggplot2::margin(6, 8, 6, 8)
+                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, 2) else ggplot2::margin(6, 8, 6, 8)
                 )
 
             ggobj <- if (use_label_panel) {
                 label_plot <- analytics_label_panel_plot(label_rows, dark = is_dark, text_size = dens$axis_text_size)
-                label_width <- analytics_label_panel_width(label_rows)
+                label_width <- analytics_label_panel_width(label_rows, text_size = dens$axis_text_size, main_width = 4.9, width_svg = 9.8)
                 analytics_compose_with_label_panel(label_plot, p, label_width, 4.9)
             } else {
                 p
@@ -34600,12 +34811,12 @@
                 ggplot2::theme(
                     axis.text.y = if (use_label_panel) ggplot2::element_blank() else ggplot2::element_text(size = dens$axis_text_size, hjust = 1),
                     axis.ticks.y = ggplot2::element_blank(),
-                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, -16) else ggplot2::margin(6, 8, 6, 8)
+                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, 2) else ggplot2::margin(6, 8, 6, 8)
                 )
 
             ggobj <- if (use_label_panel) {
                 label_plot <- analytics_label_panel_plot(label_rows, dark = is_dark, text_size = dens$axis_text_size)
-                label_width <- analytics_label_panel_width(label_rows)
+                label_width <- analytics_label_panel_width(label_rows, text_size = dens$axis_text_size, main_width = 4.7, width_svg = 9.4)
                 analytics_compose_with_label_panel(label_plot, p, label_width, 4.7)
             } else {
                 p
@@ -34816,12 +35027,12 @@
                 ggplot2::theme(
                     axis.text.y = if (use_label_panel) ggplot2::element_blank() else ggplot2::element_text(size = dens$axis_text_size, hjust = 1),
                     axis.ticks.y = ggplot2::element_blank(),
-                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, -16) else ggplot2::margin(6, 8, 6, 8)
+                    plot.margin = if (use_label_panel) ggplot2::margin(6, 8, 6, 2) else ggplot2::margin(6, 8, 6, 8)
                 )
 
             ggobj <- if (use_label_panel) {
                 label_plot <- analytics_label_panel_plot(label_rows, dark = is_dark, text_size = dens$axis_text_size)
-                label_width <- analytics_label_panel_width(label_rows)
+                label_width <- analytics_label_panel_width(label_rows, text_size = dens$axis_text_size, main_width = 4.7, width_svg = 9.4)
                 analytics_compose_with_label_panel(label_plot, p, label_width, 4.7)
             } else {
                 p

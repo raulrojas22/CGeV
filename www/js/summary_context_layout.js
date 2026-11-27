@@ -62,18 +62,104 @@
     });
   }
 
+  var activeScopePortal = null;
+
+  function setSectionScopeOpenState(disclosure, isOpen) {
+    if (!disclosure || !disclosure.closest) return;
+    var section = disclosure.closest('.summary-context-section');
+    if (section) {
+      section.classList.toggle('has-open-scope', !!isOpen);
+    }
+  }
+
+  function positionScopePortal() {
+    if (!activeScopePortal) return;
+    var disclosure = activeScopePortal.disclosure;
+    var panel = activeScopePortal.panel;
+    if (!disclosure || !panel || !disclosure.isConnected || !disclosure.hasAttribute('open')) {
+      restoreScopePortal();
+      return;
+    }
+    var trigger = disclosure.querySelector('.summary-cross-species-scope-trigger') ||
+      disclosure.querySelector('summary');
+    if (!trigger) return;
+    var rect = trigger.getBoundingClientRect();
+    if (!rect || (!rect.width && !rect.height)) {
+      disclosure.removeAttribute('open');
+      restoreScopePortal();
+      return;
+    }
+    var vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 768;
+    var panelWidth = Math.min(430, Math.max(240, vw - 24));
+    var rightOffset = Math.max(12, Math.min(vw - panelWidth - 12, vw - rect.right));
+    var leftPos = vw - rightOffset - panelWidth;
+    var topPos = Math.min(vh - 80, rect.bottom + 8);
+    panel.style.width = panelWidth + 'px';
+    panel.style.left = Math.max(12, leftPos) + 'px';
+    panel.style.right = 'auto';
+    panel.style.top = Math.max(12, topPos) + 'px';
+    var triggerCenter = rect.left + rect.width / 2;
+    var caretRight = Math.max(18, Math.min(panelWidth - 28, (Math.max(12, leftPos) + panelWidth) - triggerCenter - 5));
+    panel.style.setProperty('--scope-caret-right', caretRight + 'px');
+  }
+
+  function restoreScopePortal() {
+    if (!activeScopePortal) return;
+    var disclosure = activeScopePortal.disclosure;
+    var panel = activeScopePortal.panel;
+    activeScopePortal = null;
+    setSectionScopeOpenState(disclosure, false);
+    if (panel) {
+      panel.classList.remove('is-portal-open');
+      panel.style.removeProperty('width');
+      panel.style.removeProperty('left');
+      panel.style.removeProperty('right');
+      panel.style.removeProperty('top');
+      panel.style.removeProperty('--scope-caret-right');
+      if (disclosure && disclosure.isConnected) {
+        disclosure.appendChild(panel);
+      } else if (panel.parentNode) {
+        panel.parentNode.removeChild(panel);
+      }
+    }
+  }
+
+  function mountScopePortal(disclosure) {
+    if (!disclosure) return;
+    if (activeScopePortal && activeScopePortal.disclosure === disclosure) {
+      positionScopePortal();
+      return;
+    }
+    restoreScopePortal();
+    var panel = disclosure.querySelector('.summary-cross-species-scope-panel');
+    if (!panel || !document.body) return;
+    activeScopePortal = { disclosure: disclosure, panel: panel };
+    setSectionScopeOpenState(disclosure, true);
+    panel.classList.add('is-portal-open');
+    document.body.appendChild(panel);
+    positionScopePortal();
+  }
+
   function closeScopeDisclosures(except) {
     var openDisclosures = document.querySelectorAll('.summary-cross-species-scope[open]');
     for (var i = 0; i < openDisclosures.length; i += 1) {
       if (openDisclosures[i] !== except) {
         openDisclosures[i].removeAttribute('open');
+        setSectionScopeOpenState(openDisclosures[i], false);
       }
+    }
+    if (activeScopePortal && activeScopePortal.disclosure !== except) {
+      restoreScopePortal();
     }
   }
 
   function bindScopeDisclosures() {
     document.addEventListener('click', function (event) {
       var target = event && event.target ? event.target : null;
+      if (activeScopePortal && activeScopePortal.panel && target && activeScopePortal.panel.contains(target)) {
+        return;
+      }
       var activeDisclosure = target && target.closest
         ? target.closest('.summary-cross-species-scope')
         : null;
@@ -85,9 +171,17 @@
       if (
         disclosure &&
         disclosure.matches &&
-        disclosure.matches('.summary-cross-species-scope[open]')
+        disclosure.matches('.summary-cross-species-scope')
       ) {
-        closeScopeDisclosures(disclosure);
+        if (disclosure.hasAttribute('open')) {
+          closeScopeDisclosures(disclosure);
+          mountScopePortal(disclosure);
+        } else {
+          setSectionScopeOpenState(disclosure, false);
+          if (activeScopePortal && activeScopePortal.disclosure === disclosure) {
+            restoreScopePortal();
+          }
+        }
       }
     }, true);
 
@@ -96,10 +190,14 @@
       var openDisclosure = document.querySelector('.summary-cross-species-scope[open]');
       if (!openDisclosure) return;
       openDisclosure.removeAttribute('open');
+      restoreScopePortal();
       var trigger = openDisclosure.querySelector('summary');
       if (trigger && trigger.focus) trigger.focus();
       event.preventDefault();
     });
+
+    window.addEventListener('resize', positionScopePortal, { passive: true });
+    window.addEventListener('scroll', positionScopePortal, { passive: true, capture: true });
   }
 
   function bindObservers() {

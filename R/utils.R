@@ -7431,6 +7431,7 @@ rebind_lastz_alignment_result <- function(result, reference_ctx = NULL, query_ct
 
 resolve_lastz_reset_transition <- function(prev_sig, ids_now, raw_ref = "", span = "gene", order = "load") {
     ids_chr <- as.character(ids_now %||% character(0))
+    ids_set <- sort(unique(ids_chr[nzchar(ids_chr)]))
     raw_ref_chr <- trimws(as.character(raw_ref %||% ""))
     prev_ref_chr <- trimws(as.character((prev_sig %||% list())$ref_id %||% ""))
     eff_ref <- if (nzchar(raw_ref_chr) && raw_ref_chr %in% ids_chr) {
@@ -7442,14 +7443,22 @@ resolve_lastz_reset_transition <- function(prev_sig, ids_now, raw_ref = "", span
     } else {
         ""
     }
+    # Pure track reordering (e.g., Load -> Taxonomic -> Organism A-Z) does not
+    # alter pairwise reference-to-query LASTZ alignments and must not reset
+    # completed runs.
     sig_now <- list(
-        ids = ids_chr,
+        ids = ids_set,
         ref_id = eff_ref,
-        span = trimws(as.character(span %||% "gene")),
-        order = trimws(as.character(order %||% "load"))
+        span = trimws(as.character(span %||% "gene"))
+    )
+    prev_ids <- as.character((prev_sig %||% list())$ids %||% character(0))
+    prev_norm <- list(
+        ids = sort(unique(prev_ids[nzchar(prev_ids)])),
+        ref_id = prev_ref_chr,
+        span = trimws(as.character((prev_sig %||% list())$span %||% ""))
     )
     list(
-        should_reset = !identical(sig_now, prev_sig),
+        should_reset = !identical(sig_now, prev_norm),
         sig = sig_now,
         eff_ref = eff_ref
     )

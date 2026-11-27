@@ -99,8 +99,19 @@ if (
 ) {
   throw new Error("Desktop packages must include the CGV PNG used by the native application window.");
 }
-if (linux.syncDesktopName !== true || linux.desktop?.entry?.StartupWMClass !== "cgv-desktop") {
-  throw new Error("Linux desktop metadata must match Electron's cgv-desktop window class.");
+if (
+  packageJson.desktopName !== "cgv-desktop.desktop" ||
+  linux.syncDesktopName !== true ||
+  linux.desktop?.entry?.StartupWMClass !== "cgv-desktop"
+) {
+  throw new Error("Linux desktop metadata must set desktopName=cgv-desktop.desktop and match Electron's cgv-desktop window class.");
+}
+if (
+  linux.icon !== "build/icons" ||
+  !fs.existsSync(path.join(desktopRoot, "build", "icons", "256x256.png")) ||
+  !fs.existsSync(path.join(desktopRoot, "build", "icons", "512x512.png"))
+) {
+  throw new Error("Linux packages must provide multi-size CGeV PNG icons under desktop/build/icons.");
 }
 for (const requiredMainFragment of [
   "icon: windowIconPath()",

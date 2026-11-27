@@ -1352,9 +1352,9 @@ create_gene_plot <- function(df, df_gene, df_transcript = NULL, current_transcri
     # panels.
     has_overlap_layout <- has_genomic_overlap_context(neighbor_context)
     structure_y_offset <- if (identical(visual_mode, "compact")) {
-        if (isTRUE(has_overlap_layout)) -0.070 else -0.025
+        if (isTRUE(has_overlap_layout)) -0.082 else -0.058
     } else {
-        if (isTRUE(has_overlap_layout)) -0.025 else 0
+        if (isTRUE(has_overlap_layout)) -0.028 else 0
     }
     structure_y_base <- 1 + structure_y_offset
 
@@ -1460,13 +1460,13 @@ create_gene_plot <- function(df, df_gene, df_transcript = NULL, current_transcri
         promoter_dash_col <- "#2C93AB"
         neighbor_tick_col <- "#70818D"
         neighbor_label_col <- "#4F6270"
-        neighbor_tick_size <- 3.2
-        neighbor_name_size <- 3.4
-        center_gene_size <- 4.1
+        neighbor_tick_size <- 3.5
+        neighbor_name_size <- 3.95
+        center_gene_size <- 4.65
         center_gene_label_y <- 1.075
         neighbor_gene_label_y <- 0.955 + structure_y_offset
-        neighbor_dist_size <- 2.7
-        neighbor_marker_size <- 2.8
+        neighbor_dist_size <- 3.0
+        neighbor_marker_size <- 2.9
         neighbor_marker_fill <- "#5D8FB8"
         neighbor_marker_col <- "#3A6D95"
         neighbor_marker_stroke <- 0.42
@@ -1476,13 +1476,13 @@ create_gene_plot <- function(df, df_gene, df_transcript = NULL, current_transcri
         promoter_dash_col <- "#2587A3"
         neighbor_tick_col <- "#5D6D7E"
         neighbor_label_col <- "#2C3E50"
-        neighbor_tick_size <- 3.4
-        neighbor_name_size <- 3.6
-        center_gene_size <- 4.2
+        neighbor_tick_size <- 3.6
+        neighbor_name_size <- 3.95
+        center_gene_size <- 4.65
         center_gene_label_y <- 1.100
         neighbor_gene_label_y <- 0.939 + structure_y_offset
-        neighbor_dist_size <- 2.9
-        neighbor_marker_size <- 3.0
+        neighbor_dist_size <- 3.1
+        neighbor_marker_size <- 3.1
         neighbor_marker_fill <- "#2C7FB8"
         neighbor_marker_col <- "#1B4F72"
         neighbor_marker_stroke <- 0.46
@@ -1500,7 +1500,7 @@ create_gene_plot <- function(df, df_gene, df_transcript = NULL, current_transcri
     genomic_ruler_text_col <- if (is_dark_theme) "#B8DDEA" else "#294F65"
     genomic_ruler_context_col <- if (is_dark_theme) "#789AB0" else "#7892A2"
     genomic_overlap_col <- if (is_dark_theme) "#C3A2F2" else "#7A5AA6"
-    genomic_ruler_text_size <- if (visual_mode == "compact") 3.55 else 3.35
+    genomic_ruler_text_size <- if (visual_mode == "compact") 3.95 else 3.80
     if (is_colorblind_mode) {
         genomic_ruler_line_col <- if (is_dark_theme) "#8FC2F0" else "#4C78A8"
         genomic_ruler_text_col <- if (is_dark_theme) "#C6DDF4" else "#355A7A"
@@ -1686,8 +1686,8 @@ create_gene_plot <- function(df, df_gene, df_transcript = NULL, current_transcri
     # Keep the genomic axis clear of exon/CDS structures without increasing the
     # plot height. The gene name sits on the axis and masks the line beneath it.
     ruler_line_y <- center_gene_label_y
-    ruler_tick_top_y <- center_gene_label_y + 0.013
-    ruler_label_y <- center_gene_label_y + 0.031
+    ruler_tick_top_y <- center_gene_label_y + 0.015
+    ruler_label_y <- center_gene_label_y + 0.040
     ruler_line_df <- data.frame()
     ruler_tick_df <- data.frame()
     ruler_label_df <- data.frame()
@@ -1838,13 +1838,13 @@ create_gene_plot <- function(df, df_gene, df_transcript = NULL, current_transcri
     )
 
     if (visual_mode == "compact") {
-        plot_ymin <- 0.875
-        plot_ymax <- 1.130
+        plot_ymin <- 0.868
+        plot_ymax <- 1.148
     } else {
         detailed_feature_ymin <- if (nrow(df_rect) > 0) suppressWarnings(min(df_rect$ymin_feat, na.rm = TRUE)) else 0.825
         if (!is.finite(detailed_feature_ymin)) detailed_feature_ymin <- 0.825
         plot_ymin <- max(0.72, detailed_feature_ymin - 0.07)
-        plot_ymax <- max(1.145, ruler_label_y + 0.020)
+        plot_ymax <- max(1.160, ruler_label_y + 0.026)
     }
 
     # The genomic ruler is drawn by explicit layers; ggplot's axes/grid are hidden.
@@ -2045,8 +2045,7 @@ create_gene_plot <- function(df, df_gene, df_transcript = NULL, current_transcri
     # so we keep the plot area focused on gene structure + neighbors.
 
     if (!is.null(neighbor_context)) {
-        interval_ratio <- 1.4
-        interval_weights <- interval_ratio^(0:3)
+        interval_weights <- c(0.42, 1.05, 1.15, 1.48)
         interval_edges <- c(0, cumsum(interval_weights) / sum(interval_weights))
         to_panel_s <- function(bp) {
             if (bp <= 0) {
@@ -2248,7 +2247,7 @@ create_gene_plot <- function(df, df_gene, df_transcript = NULL, current_transcri
                     x = x, y = y, label = label, hjust = hjust,
                     tooltip = tooltip, data_id = data_id
                 ),
-                size = genomic_ruler_text_size * 0.96,
+                size = genomic_ruler_text_size * 0.80,
                 color = genomic_ruler_text_col,
                 vjust = 0.5,
                 lineheight = 0.9
@@ -2420,9 +2419,9 @@ create_gene_plot <- function(df, df_gene, df_transcript = NULL, current_transcri
             glyph_from <- if (identical(strand_direction, "reverse")) glyph_hi else glyph_lo
             glyph_to <- if (identical(strand_direction, "reverse")) glyph_lo else glyph_hi
             glyph_offset <- if (identical(visual_mode, "compact")) {
-                if (isTRUE(has_overlap_layout)) 0.040 else 0.020
+                if (isTRUE(has_overlap_layout)) 0.044 else 0.028
             } else {
-                if (isTRUE(has_overlap_layout)) 0.035 else 0.018
+                if (isTRUE(has_overlap_layout)) 0.036 else 0.022
             }
             glyph_y <- ruler_line_y - glyph_offset
             data.frame(
@@ -2465,9 +2464,9 @@ create_gene_plot <- function(df, df_gene, df_transcript = NULL, current_transcri
             ]
         }
         side_label_offset <- if (identical(visual_mode, "compact")) {
-            if (isTRUE(has_overlap_layout)) 0.088 else 0.060
+            if (isTRUE(has_overlap_layout)) 0.100 else 0.074
         } else {
-            if (isTRUE(has_overlap_layout)) 0.078 else 0.055
+            if (isTRUE(has_overlap_layout)) 0.084 else 0.062
         }
         side_label_y <- ruler_line_y - side_label_offset
         directional_side_df <- side_df[
@@ -2596,9 +2595,9 @@ create_gene_plot <- function(df, df_gene, df_transcript = NULL, current_transcri
                         x = x, y = side_label_y, label = name_text,
                         tooltip = tooltip, data_id = data_id
                     ),
-                    size = neighbor_name_size * 0.88,
+                    size = neighbor_name_size * 0.92,
                     color = neighbor_label_col,
-                    lineheight = 0.88,
+                    lineheight = 0.90,
                     vjust = 0.5
                 )
         }
@@ -2639,8 +2638,8 @@ create_gene_plot <- function(df, df_gene, df_transcript = NULL, current_transcri
                 padding_bp = max(1, (target_end - target_start) * 0.004)
             )
             lane_count <- max(overlap_band_df$lane)
-            lane_top_y <- ruler_line_y - if (identical(visual_mode, "compact")) 0.040 else 0.035
-            lane_bottom_y <- ruler_line_y - if (identical(visual_mode, "compact")) 0.055 else 0.048
+            lane_top_y <- ruler_line_y - if (identical(visual_mode, "compact")) 0.042 else 0.036
+            lane_bottom_y <- ruler_line_y - if (identical(visual_mode, "compact")) 0.058 else 0.050
             lane_positions <- if (lane_count <= 1L) {
                 lane_top_y
             } else {
@@ -2674,7 +2673,7 @@ create_gene_plot <- function(df, df_gene, df_transcript = NULL, current_transcri
                 overlap_label_tooltip <- overlap_band_df$tooltip[1]
                 overlap_label_x <- overlap_band_df$midpoint[1]
                 overlap_label_y <- overlap_band_df$y[1] -
-                    if (identical(visual_mode, "compact")) 0.040 else 0.030
+                    if (identical(visual_mode, "compact")) 0.042 else 0.032
                 overlap_label_data_id <- overlap_band_df$data_id[1]
             } else {
                 overlap_label_text <- paste0(
@@ -2751,7 +2750,7 @@ create_gene_plot <- function(df, df_gene, df_transcript = NULL, current_transcri
                         x = x, y = y, label = label,
                         tooltip = tooltip, data_id = data_id
                     ),
-                    size = neighbor_name_size * 0.82,
+                    size = neighbor_name_size * 0.88,
                     color = genomic_overlap_col,
                     fill = panel_bg_fill,
                     label.size = 0.25,
@@ -3412,7 +3411,7 @@ plotServerHomologous <- function(id, data, max_gene_length, min_gene_coord, max_
                 if (isTRUE(prefetch_sequence) && !isTRUE(defer_sequence)) {
                     req(!is.null(info))
                 }
-                width_svg <- 16.7
+                width_svg <- 13.2
 
                 # Detectamos el modo visual AHORA para darle la altura exacta al SVG
                 this_visual_mode <- "compact"
@@ -3429,7 +3428,7 @@ plotServerHomologous <- function(id, data, max_gene_length, min_gene_coord, max_
                 this_orientation_mode <- normalize_gene_plot_orientation_mode(this_orientation_mode)
 
                 # Si es compacta, el lienzo es delgado. Si es detallada, crece.
-                height_svg <- if (this_visual_mode == "compact") 1.15 else 1.85
+                height_svg <- if (this_visual_mode == "compact") 1.28 else 1.92
                 # OPT-4: Use pre-computed processed data
                 df <- processed_cache$df
                 df_gene <- processed_cache$df_gene
@@ -4252,7 +4251,7 @@ plotServerOrtologous <- function(id, data, max_gene_length, min_gene_coord, max_
                 if (isTRUE(prefetch_sequence) && !isTRUE(defer_sequence)) {
                     req(!is.null(info))
                 }
-                width_svg <- 16.7
+                width_svg <- 13.2
                 
                 # Detectamos el modo visual AHORA para darle la altura exacta al SVG
                 this_visual_mode <- "compact"
@@ -4269,7 +4268,7 @@ plotServerOrtologous <- function(id, data, max_gene_length, min_gene_coord, max_
                 this_orientation_mode <- normalize_gene_plot_orientation_mode(this_orientation_mode)
 
                 # Si es compacta, el lienzo es delgado. Si es detallada, crece.
-                height_svg <- if (this_visual_mode == "compact") 1.15 else 1.85
+                height_svg <- if (this_visual_mode == "compact") 1.28 else 1.92
                 # Reuse preprocessed structures computed at module init.
                 df <- processed_cache$df
                 df_gene <- processed_cache$df_gene

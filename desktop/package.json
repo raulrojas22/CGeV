@@ -1,6 +1,7 @@
 {
   "name": "cgv-desktop",
-  "version": "1.2.2",
+  "version": "1.2.3",
+  "desktopName": "cgv-desktop.desktop",
   "description": "CGeV Desktop wrapper for running the Shiny app locally with portable data roots.",
   "main": "src/main.js",
   "author": {
@@ -123,6 +124,7 @@
         "AppImage",
         "deb"
       ],
+      "icon": "build/icons",
       "category": "Science",
       "syncDesktopName": true,
       "desktop": {
@@ -141,7 +143,7 @@
           ]
         }
       ],
-      "icon": "../www/icons/DNA.ico",
+      "icon": "build/icon.ico",
       "requestedExecutionLevel": "asInvoker",
       "signExecutable": false,
       "verifyUpdateCodeSignature": true,

@@ -132,23 +132,24 @@ test_that("LASTZ reset transition ignores pure redraws but preserves real change
     expect_true(t6$should_reset)
     expect_identical(t6$eff_ref, "17")
 
-    # 7. Track order change while raw_ref is transiently empty MUST reset.
-    t7 <- e$resolve_lastz_reset_transition(t6$sig, c("1", "17", "43", "50"), raw_ref = "", span = "5kb", order = "similarity")
-    expect_true(t7$should_reset)
+    # 7. Pure track order change (or reordering the same species set) must NOT
+    #    discard completed LASTZ alignments.
+    t7 <- e$resolve_lastz_reset_transition(t6$sig, c("50", "17", "1", "43"), raw_ref = "", span = "5kb", order = "taxonomic")
+    expect_false(t7$should_reset)
     expect_identical(t7$eff_ref, "17")
 
     # 8. Removing the previous reference species while raw_ref is empty MUST reset to first available ID.
-    t8 <- e$resolve_lastz_reset_transition(t7$sig, c("1", "43", "50"), raw_ref = "", span = "5kb", order = "similarity")
+    t8 <- e$resolve_lastz_reset_transition(t7$sig, c("1", "43", "50"), raw_ref = "", span = "5kb", order = "taxonomic")
     expect_true(t8$should_reset)
     expect_identical(t8$eff_ref, "1")
 
     # 9. Explicit reference switch during a run MUST reset.
-    t9 <- e$resolve_lastz_reset_transition(t8$sig, c("1", "43", "50"), raw_ref = "43", span = "5kb", order = "similarity")
+    t9 <- e$resolve_lastz_reset_transition(t8$sig, c("1", "43", "50"), raw_ref = "43", span = "5kb", order = "taxonomic")
     expect_true(t9$should_reset)
     expect_identical(t9$eff_ref, "43")
 
     # 10. Clearing all species resets cleanly.
-    t10 <- e$resolve_lastz_reset_transition(t9$sig, character(0), raw_ref = "", span = "5kb", order = "similarity")
+    t10 <- e$resolve_lastz_reset_transition(t9$sig, character(0), raw_ref = "", span = "5kb", order = "taxonomic")
     expect_true(t10$should_reset)
     expect_identical(t10$eff_ref, "")
 

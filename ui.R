@@ -141,6 +141,7 @@ result_workspace_subheader <- function(scope = c("homo", "ortho")) {
   sort_choices <- if (is_ortho) {
     c(
       "Load order" = "load",
+      "Taxonomic (NCBI lineage)" = "taxonomic",
       "Total exon difference (high to low)" = "exondiff_desc",
       "Total exon difference (low to high)" = "exondiff_asc",
       "Transcript length (longest first)" = "tx_len_desc",
@@ -3812,6 +3813,18 @@ fluidPage(
             var btn = document.getElementById('search_gene');
             if (btn) btn.click();
           });
+          // Keep Figure Studio aware of loaded gene/transcript cards even while
+          // the workspace is parked on Alignment, Analytics, or Table view.
+          window.__cgvFigureStudioCatalog = window.__cgvFigureStudioCatalog || { homo: [], ortho: [] };
+          Shiny.addCustomMessageHandler('cgv:figure-studio-catalog', function(message) {
+            if (!message || !message.context) return;
+            var ctx = String(message.context).toLowerCase() === 'ortho' ? 'ortho' : 'homo';
+            var items = Array.isArray(message.items) ? message.items : [];
+            window.__cgvFigureStudioCatalog[ctx] = items;
+            if (window.CGVFigureStudio && typeof window.CGVFigureStudio.syncServerCatalog === 'function') {
+              window.CGVFigureStudio.syncServerCatalog();
+            }
+          });
         }
 
         function parsePartialGeneSuggestionPayload(node) {
@@ -6960,8 +6973,8 @@ fluidPage(
                             label = NULL,
                             choices = c(
                               "Loaded order" = "load",
-                              "Organism A-Z" = "organism",
-                              "Similarity to reference (planned)" = "similarity"
+                              "Taxonomic (NCBI lineage)" = "taxonomic",
+                              "Organism A-Z" = "organism"
                             ),
                             selected = "load",
                             width = "100%"

@@ -6428,11 +6428,18 @@ html[data-app-theme="dark"] .plot-card-footer .footer-base-pill {
   animation: summaryScopePopoverIn 0.16s ease-out;
 }
 
+.summary-cross-species-scope-panel.is-portal-open {
+  position: fixed !important;
+  z-index: 10050 !important;
+  margin: 0 !important;
+  max-width: calc(100vw - 24px);
+}
+
 .summary-cross-species-scope-panel::before {
   content: "";
   position: absolute;
   top: -6px;
-  right: 22px;
+  right: var(--scope-caret-right, 22px);
   width: 10px;
   height: 10px;
   border-top: 1px solid rgba(46, 134, 171, 0.28);
@@ -9443,6 +9450,116 @@ html[data-app-theme="dark"] .ortho-pip-no-ref-placeholder {
   position: relative;
 }
 
+.plot-transcript-card > .card-header.plot-card-header-shell {
+  display: grid !important;
+  grid-template-columns: 0 minmax(0, 1fr) 0;
+  align-items: center;
+  flex-wrap: nowrap;
+  padding: 8px 12px !important;
+  overflow: visible;
+}
+
+.plot-transcript-card > .card-header.plot-card-header-shell.has-header-overflow {
+  grid-template-columns: 26px minmax(0, 1fr) 26px;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+
+.plot-card-header-scroll {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  overflow: visible;
+}
+
+.plot-card-header-shell.has-header-overflow .plot-card-header-scroll {
+  padding: 0 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.plot-card-header-shell.has-header-overflow .plot-card-header-scroll::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.plot-card-header-scroll:focus {
+  outline: none;
+}
+
+.plot-card-header-scroll:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.55);
+  outline-offset: -2px;
+}
+
+.plot-card-header-nav {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 11px;
+  line-height: 1;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease, opacity 120ms ease;
+}
+
+.plot-card-header-nav.is-visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.plot-card-header-nav-icon {
+  display: block;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+  transform: translateY(-1px);
+}
+
+.plot-card-header-nav-prev {
+  border-right: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.plot-card-header-nav-next {
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.plot-card-header-nav:hover,
+.plot-card-header-nav:focus-visible {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+.plot-card-header-shell.has-header-overflow .plot-card-header-row {
+  width: max-content;
+  min-width: 100%;
+}
+
+.plot-card-header-shell.has-header-overflow .plot-card-identity,
+.plot-card-header-shell.has-header-overflow .plot-card-identity-name,
+.plot-card-header-shell.has-header-overflow .plot-card-identity-compact,
+.plot-card-header-shell.has-header-overflow .plot-card-chr-map {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
 .plot-card-header-row,
 .plot-card-identity,
 .plot-card-identity-name,
@@ -9450,38 +9567,87 @@ html[data-app-theme="dark"] .ortho-pip-no-ref-placeholder {
 .plot-card-actions .db-links-group {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   min-width: 0;
   max-width: 100%;
 }
 
+.plot-card-header-shell.has-header-overflow .plot-card-header-row,
+.plot-card-header-shell.has-header-overflow .plot-card-identity,
+.plot-card-header-shell.has-header-overflow .plot-card-identity-name,
+.plot-card-header-shell.has-header-overflow .plot-card-actions,
+.plot-card-header-shell.has-header-overflow .plot-card-actions .db-links-group {
+  max-width: none;
+}
+
+.plot-transcript-card > .card-header {
+  flex-wrap: nowrap;
+  overflow: visible;
+}
+
 .plot-card-header-row {
+  width: 100%;
+  flex: 1 1 100%;
   justify-content: space-between;
-  gap: 6px 10px;
+  gap: 8px;
+  overflow: visible;
 }
 
 .plot-card-header-row-full {
+  height: 30px;
   min-height: 30px;
 }
 
-.plot-card-identity,
+.plot-card-identity {
+  flex: 1 1 0%;
+  min-width: 0;
+  gap: 5px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
 .plot-card-actions {
-  gap: 5px 8px;
+  flex: 0 0 auto;
+  margin-left: auto;
+  gap: 4px;
+  white-space: nowrap;
 }
 
 .plot-card-identity-name,
 .plot-card-identity-compact {
-  gap: 4px 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 4px;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
 .plot-card-identity span {
   max-width: 100%;
-  white-space: normal !important;
-  overflow-wrap: anywhere;
+  white-space: nowrap !important;
+  overflow-wrap: normal;
+}
+
+.plot-card-chr-map {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .plot-card-actions .db-links-group {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
+  gap: 4px;
+}
+
+.plot-card-actions .db-link-badge {
+  padding: 2px 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.plot-card-actions .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .plot-card-body .plot-card-main {
@@ -15286,9 +15452,14 @@ html[data-app-theme="dark"] .plot-card-footer .footer-item.footer-item-papers + 
     border-radius: 16px;
   }
 
-  /* Card headers: more compact */
+  /* Card headers: keep exact single-row height and horizontal scroll rails on phones */
   .card-header {
     padding: 8px 10px !important;
+  }
+
+  .plot-transcript-card > .card-header.plot-card-header-shell.has-header-overflow {
+    padding-left: 0 !important;
+    padding-right: 0 !important;
   }
 
   .card-header .btn {
@@ -15298,7 +15469,7 @@ html[data-app-theme="dark"] .plot-card-footer .footer-item.footer-item-papers + 
 
   .plot-card-actions .db-link-badge,
   .plot-card-actions .btn {
-    min-height: 32px;
+    min-height: 22px;
   }
 
   /* Plot cards: scrollable container on small phones — do NOT override
@@ -15308,32 +15479,7 @@ html[data-app-theme="dark"] .plot-card-footer .footer-item.footer-item-papers + 
     -webkit-overflow-scrolling: touch;
   }
 
-  /* Footer metrics: readable text with wrapping */
-  .plot-card-footer {
-    height: auto !important;
-    min-height: 28px;
-    line-height: 1.3 !important;
-    padding: 4px 0 !important;
-  }
-  .plot-card-footer-scroll {
-    padding: 0 8px;
-    overflow-x: visible;
-  }
-  .plot-card-footer .footer-row {
-    flex-wrap: wrap;
-    min-width: 0;
-    width: 100%;
-    white-space: normal;
-    gap: 2px 8px;
-  }
-  .plot-card-footer .footer-item-composition,
-  .plot-card-footer .footer-composition-inline {
-    flex-wrap: wrap;
-    max-width: 100%;
-  }
-  .plot-card-footer .footer-composition-inline {
-    gap: 4px 8px;
-  }
+  /* Footer metrics: keep constant single-row height with horizontal arrow scroll */
   .plot-card-footer .footer-label,
   .plot-card-footer .footer-value,
   .plot-card-footer .footer-base-pct {
@@ -21674,6 +21820,14 @@ html[data-app-theme="dark"] .genomic-neighbor-details dd {
 }
 
 .summary-context-section:has(.summary-cross-species-scope[open]) > .result-workspace-subheader {
+  z-index: 1;
+}
+
+.summary-context-section.has-open-scope > .shiny-html-output {
+  z-index: 100;
+}
+
+.summary-context-section.has-open-scope > .result-workspace-subheader {
   z-index: 1;
 }
 

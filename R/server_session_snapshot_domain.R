@@ -497,7 +497,7 @@ init_session_snapshot_domain <- function(
         ))
 
         allowed_homo_sort <- c("load", "exondiff_desc", "exondiff_asc", "tx_len_desc", "tx_len_asc", "exon_desc", "exon_asc", "tx_asc", "tx_desc", "chr_asc", "chr_desc")
-        allowed_ortho_sort <- c("load", "exondiff_desc", "exondiff_asc", "tx_len_desc", "tx_len_asc", "exon_desc", "exon_asc", "organism_asc", "organism_desc", "tx_asc", "tx_desc")
+        allowed_ortho_sort <- c("load", "taxonomic", "exondiff_desc", "exondiff_asc", "tx_len_desc", "tx_len_asc", "exon_desc", "exon_asc", "organism_asc", "organism_desc", "tx_asc", "tx_desc")
         homo_sort <- tolower(trimws(as.character(state$homo_sort_mode %||% "load")))
         ortho_sort <- tolower(trimws(as.character(state$ortho_sort_mode %||% "load")))
         if (!homo_sort %in% allowed_homo_sort) homo_sort <- "load"

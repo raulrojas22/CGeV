@@ -395,6 +395,8 @@
         var rootId = context === "ortho" ? "ortho-plot-cards-container" : "homo-plot-cards-container";
         var root = byId(rootId);
         if (root && root.querySelector(".plot-transcript-card")) return true;
+        var serverItems = window.__cgvFigureStudioCatalog && window.__cgvFigureStudioCatalog[context];
+        if (Array.isArray(serverItems) && serverItems.length > 0) return true;
         var hasRememberedResults = Object.keys(dynamicSources).some(function (key) {
             return dynamicSources[key] && dynamicSources[key].context === context;
         });
@@ -684,6 +686,7 @@
             window.Shiny.setInputValue("figure_studio_plot_render_request", {
                 context: dynamic.context,
                 ids: [dynamic.plotId],
+                missing_dom: !dynamicRoot,
                 nonce: Date.now() + Math.random()
             }, { priority: "event" });
             if (dynamicRoot && window.Shiny && typeof window.Shiny.bindAll === "function") {
@@ -746,9 +749,23 @@
 
     function titleFromResultCard(card) {
         if (!card) return "Gene / transcript structure";
-        var header = card.querySelector(".card-header");
-        var text = header ? String(header.innerText || header.textContent || "") : "";
-        text = text.replace(/\s+/g, " ").replace(/(?:SVG|Function|Network|GO|NCBI|Ensembl|UniProt|Download[^|]*)/gi, "").trim();
+        var identity = card.querySelector(".card-header .plot-card-identity");
+        var source = identity || card.querySelector(".card-header");
+        var text = "";
+        if (source) {
+            var clone = source.cloneNode(true);
+            clone.querySelectorAll(".plot-card-actions, .db-links-group, .plot-card-chr-map, .alias-evidence-badge, .gene-alias-badge, button, svg, a").forEach(function (el) {
+                el.remove();
+            });
+            text = String(clone.textContent || "");
+        }
+        text = text
+            .replace(/\bAlias\b/gi, "")
+            .replace(/(?:Ensembl\s+Plants|Ensembl\s+Fungi|Ensembl\s+Metazoa|Ensembl\s+Protists|Ensembl\s+Bacteria|Ensembl|UniProt|NCBI|Function|Network|GO|SVG|Download[^|]*)/gi, "")
+            .replace(/[↓\u2913]/g, "")
+            .replace(/\s*\|\s*(?=\||$)/g, "")
+            .replace(/\s+/g, " ")
+            .trim();
         if (text.length > 92) text = text.slice(0, 89) + "…";
         return text || "Gene / transcript structure";
     }
@@ -774,10 +791,34 @@
 
     function decorateResultCards() {
         var cards = Array.prototype.slice.call(document.querySelectorAll(".plot-transcript-card"));
+        var serverCatalog = window.__cgvFigureStudioCatalog || {};
         var seenByContext = {
             homo: Object.create(null),
             ortho: Object.create(null)
         };
+
+        ["homo", "ortho"].forEach(function (context) {
+            var items = Array.isArray(serverCatalog[context]) ? serverCatalog[context] : [];
+            items.forEach(function (item) {
+                if (!item || !item.rootId) return;
+                var key = "result-" + item.rootId;
+                seenByContext[context][key] = true;
+                var isTranscript = !!item.isTranscript;
+                dynamicSources[key] = {
+                    rootId: String(item.rootId),
+                    context: context,
+                    plotId: String(item.plotId || ""),
+                    outputId: String(item.outputId || ("plot_" + context + "_" + String(item.plotId || "") + "-plot")),
+                    title: String(item.title || "Gene / transcript structure"),
+                    sourceLabel: isTranscript ? "Transcript structure" : "Gene structure",
+                    category: isTranscript ? "Transcripts" : "Gene structures",
+                    transcriptId: String(item.transcriptId || ""),
+                    geneName: String(item.geneName || ""),
+                    organismName: String(item.organismName || "")
+                };
+            });
+        });
+
         cards.forEach(function (card) {
             if (!card.id) return;
             seenByContext[contextFromResultCard(card)]["result-" + card.id] = true;
@@ -795,6 +836,10 @@
                         delete dynamicSources[key];
                     }
                 });
+                return;
+            }
+            if (Array.isArray(serverCatalog[context]) && serverCatalog[context].length === 0) {
+                clearDynamicSourcesForContext(context);
                 return;
             }
             var summary = byId(context === "ortho" ? "ortho_summary_section" : "homo_summary_section");
@@ -1750,11 +1795,11 @@
         if (missing.length) throw new Error("One or more panel sources are unavailable. Restore or regenerate those CGeV results first.");
 
         var pageWidth = 1800;
-        var marginX = 70;
+        var marginX = 40;
         var hasTitle = String(state.title || "").trim().length > 0;
         var hasSubtitle = String(state.subtitle || "").trim().length > 0;
         var marginTop = hasTitle ? (hasSubtitle ? 108 : 82) : (hasSubtitle ? 74 : 36);
-        var marginBottom = 65;
+        var marginBottom = 50;
         var gapX = 24;
         var gapY = 26;
         var columns = state.columns;
@@ -1862,10 +1907,10 @@
                 var prepared = panelPreparedSvg(panel);
                 if (!prepared) throw new Error("Panel " + panelLabel(entry.index) + " could not be prepared.");
                 prefixSvgIds(prepared, "cgv-" + panel.id.replace(/[^A-Za-z0-9_-]/g, ""));
-                prepared.setAttribute("x", "12");
+                prepared.setAttribute("x", "8");
                 prepared.setAttribute("y", String(titleHeight));
-                prepared.setAttribute("width", String(cellWidth - 24));
-                prepared.setAttribute("height", String(entry.height - titleHeight - 12));
+                prepared.setAttribute("width", String(cellWidth - 16));
+                prepared.setAttribute("height", String(entry.height - titleHeight - 10));
                 prepared.setAttribute("preserveAspectRatio", "xMidYMid meet");
                 prepared.setAttribute("overflow", "hidden");
                 group.appendChild(document.importNode(prepared, true));
@@ -2447,6 +2492,10 @@
         init: init,
         open: openStudio,
         addFromCatalog: addFromCatalog,
+        syncServerCatalog: function () {
+            decorateResultCards();
+            renderCatalog();
+        },
         preview: openExportPreview,
         exportSvg: exportSvg,
         exportPng: exportPng,
