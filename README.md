@@ -13,10 +13,11 @@ publication-ready export in one web and desktop interface.
 
 ## Project status
 
-- **CGeV Web 1.1.0:** available at [cgev.mobilomics.org](https://cgev.mobilomics.org/).
-- **CGeV Desktop 1.2.2:** source and reproducible packaging workflows are
-  included; public installers are pending release in the
-  [download repository](https://github.com/raulrojas22/CGV-Desktop-Releases/releases).
+- **CGeV Web:** available at [cgev.mobilomics.org](https://cgev.mobilomics.org/).
+- **CGeV Desktop 1.2.3:** installers for macOS (arm64 and x64), Linux (x64:
+  `.deb` and `.AppImage`), and Windows 10/11 (x64) are distributed via the
+  **CGeV Desktop** section of [cgev.mobilomics.org](https://cgev.mobilomics.org/),
+  with reproducible packaging workflows included in [`desktop/`](desktop/README.md).
 
 ## Main capabilities
 
@@ -94,6 +95,7 @@ reconstruction instructions instead. Deployment-specific files are grouped in
 ## Reproducibility and testing
 
 - Data policy and provenance: [DATA_AVAILABILITY.md](docs/DATA_AVAILABILITY.md)
+- Manuscript case-study validation package: [examples/manuscript-cases](examples/manuscript-cases/README.md) (`python3 scripts/validate_reviewer_package.py`)
 - Automated regression tests: `scripts/test_*.R`, `tests/testthat/`, and
   `tests/js/`
 - Desktop tests: `npm --prefix desktop test`
@@ -125,4 +127,4 @@ CGeV is distributed under the [MIT License](LICENSE).
 
 For reproducibility questions or software issues, use
 [GitHub Issues](https://github.com/raulrojas22/CGeV/issues). Software contact:
-`cgvviewer@gmail.com`.
+`cgevviewer@gmail.com`.

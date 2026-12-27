@@ -1,4 +1,4 @@
-# CGeV Desktop v1.2.2
+# CGeV Desktop v1.2.3
 
 CGeV Desktop starts the Shiny app on a private localhost port and opens it in an
 Electron window with its own scientific runtime and persistent data workspace.

@@ -206,7 +206,7 @@ Optional secrets go in `.env.local`:
 
 ```dotenv
 FEEDBACK_RESEND_API_KEY=...
-FEEDBACK_TO_EMAIL=cgvviewer@gmail.com
+FEEDBACK_TO_EMAIL=cgevviewer@gmail.com
 FEEDBACK_FROM_EMAIL="CGeV Feedback <feedback@cgvapp.com>"
 # cgvapp.com is verified in Resend.
 FEEDBACK_SEND_RECEIPT=1

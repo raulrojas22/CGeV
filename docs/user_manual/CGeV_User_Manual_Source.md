@@ -1806,7 +1806,7 @@ submission reference is sent to the reporter; failure of that copy does not
 discard feedback already delivered to the CGeV inbox.
 
 If Desktop reports that the message was saved locally but cannot be sent, use
-the Feedback page at `cgev.mobilomics.org` or email `cgvviewer@gmail.com`.
+the Feedback page at `cgev.mobilomics.org` or email `cgevviewer@gmail.com`.
 Repeated or duplicate
 submissions can be temporarily rate-limited; follow the notification message
 before retrying.

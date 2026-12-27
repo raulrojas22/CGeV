@@ -85,7 +85,7 @@ assert(identical(ready$result$url, report_result$url), "published URL is persist
 config <- list(
     api_key = "test-key",
     from_email = "CGeV Reports <reports@cgvapp.com>",
-    reply_to = "cgvviewer@gmail.com",
+    reply_to = "cgevviewer@gmail.com",
     logo_path = "",
     public_url = "https://cgv.example"
 )
@@ -122,7 +122,7 @@ assert(identical(cgv_report_email_subject(alignment_ready), "Your CGeV alignment
 empty_env <- function(name, unset = "") unset
 default_report_config <- cgv_report_delivery_config(getenv = empty_env)
 assert(identical(default_report_config$from_email, "CGeV Reports <reports@cgvapp.com>"), "reports use the verified cgvapp.com sender by default")
-assert(identical(default_report_config$reply_to, "cgvviewer@gmail.com"), "report replies return to the CGeV Gmail inbox")
+assert(identical(default_report_config$reply_to, "cgevviewer@gmail.com"), "report replies return to the CGeV Gmail inbox")
 
 completed <- cgv_update_background_report(queued$id, state = "completed", delivery = delivery, base_dir = test_root)
 assert(identical(completed$state, "completed"), "delivered report enters completed state")

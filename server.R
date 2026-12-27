@@ -37913,7 +37913,7 @@
                         paste(
                             "Your feedback was saved locally, but this Desktop build cannot send it yet.",
                             "Please use Feedback at cgev.mobilomics.org",
-                            "or email cgvviewer@gmail.com."
+                            "or email cgevviewer@gmail.com."
                         ),
                         tone = "warning"
                     )

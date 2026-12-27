@@ -186,7 +186,7 @@ Optional `.env.local`:
 ```dotenv
 APP_LASTZ_BIN=/home/usuario/micromamba/envs/cgv-rootless/bin/lastz
 FEEDBACK_RESEND_API_KEY=
-FEEDBACK_TO_EMAIL=cgvviewer@gmail.com
+FEEDBACK_TO_EMAIL=cgevviewer@gmail.com
 FEEDBACK_FROM_EMAIL="CGeV Feedback <feedback@cgvapp.com>"
 # cgvapp.com is verified in Resend.
 FEEDBACK_SEND_RECEIPT=1

@@ -1,4 +1,4 @@
-CGV_FEEDBACK_DEFAULT_TO_EMAIL <- "cgvviewer@gmail.com"
+CGV_FEEDBACK_DEFAULT_TO_EMAIL <- "cgevviewer@gmail.com"
 CGV_FEEDBACK_DEFAULT_FROM_EMAIL <- "CGeV Feedback <feedback@cgvapp.com>"
 CGV_FEEDBACK_DEFAULT_PUBLIC_URL <- "https://cgev.mobilomics.org"
 CGV_FEEDBACK_DEFAULT_BACKUP_URL <- ""

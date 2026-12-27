@@ -5,7 +5,7 @@ read_text <- function(path) {
 }
 
 release_version <- "1.1.0"
-desktop_release_version <- "1.2.2"
+desktop_release_version <- "1.2.3"
 manual_version <- "1.1"
 
 global_txt <- read_text("global.R")

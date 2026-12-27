@@ -29,7 +29,7 @@ config$backup_url <- "https://backup.example.org"
 config$logo_path <- ""
 config$send_receipt <- TRUE
 assert_true(
-    identical(config$to_email, "cgvviewer@gmail.com"),
+    identical(config$to_email, "cgevviewer@gmail.com"),
     "blank recipient falls back to the CGeV Gmail inbox"
 )
 assert_true(
@@ -45,7 +45,7 @@ payload <- list(
 )
 body <- feedback_email_body(payload, config)
 assert_true(
-    identical(unlist(body$to), "cgvviewer@gmail.com"),
+    identical(unlist(body$to), "cgevviewer@gmail.com"),
     "email body targets the CGeV Gmail inbox"
 )
 assert_true(
@@ -74,7 +74,7 @@ assert_true(
     "confirmation copy is addressed to the reporter"
 )
 assert_true(
-    identical(unlist(receipt_body$reply_to), "cgvviewer@gmail.com"),
+    identical(unlist(receipt_body$reply_to), "cgevviewer@gmail.com"),
     "confirmation replies return to the CGeV inbox"
 )
 assert_true(

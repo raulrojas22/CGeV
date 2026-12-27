@@ -85,8 +85,7 @@ www/ctv_backup/
 
 # Private manuscript materials (never publish in the source repository)
 paper/
-examples/manuscript-cases/
-scripts/validate_reviewer_package.py
+reviewer-results/
 .github/workflows/reviewer-package.yml
 
 /.cgv-compiled/

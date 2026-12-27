@@ -2,7 +2,7 @@
 
 Please do not open a public issue for a suspected vulnerability, exposed
 credential, unsafe archive, or privacy problem. Report it privately to
-`cgvviewer@gmail.com` with the affected version, impact, reproduction details,
+`cgevviewer@gmail.com` with the affected version, impact, reproduction details,
 and any suggested mitigation.
 
 The maintainers will acknowledge a complete report as soon as practical,

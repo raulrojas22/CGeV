@@ -280,7 +280,7 @@ cgv_report_delivery_config <- function(getenv = Sys.getenv) {
     feedback_config <- if (exists("feedback_delivery_config", mode = "function")) {
         feedback_delivery_config(getenv = getenv)
     } else {
-        list(api_key = "", to_email = "cgvviewer@gmail.com", from_email = "CGeV <feedback@cgvapp.com>", logo_path = file.path("www", "cgv-email-logo.png"))
+        list(api_key = "", to_email = "cgevviewer@gmail.com", from_email = "CGeV <feedback@cgvapp.com>", logo_path = file.path("www", "cgv-email-logo.png"))
     }
     env_value <- function(name, fallback = "") {
         value <- trimws(as.character(getenv(name, unset = "") %||% ""))
@@ -289,7 +289,7 @@ cgv_report_delivery_config <- function(getenv = Sys.getenv) {
     list(
         api_key = env_value("REPORT_RESEND_API_KEY", feedback_config$api_key),
         from_email = env_value("REPORT_FROM_EMAIL", "CGeV Reports <reports@cgvapp.com>"),
-        reply_to = env_value("REPORT_REPLY_TO_EMAIL", feedback_config$to_email %||% "cgvviewer@gmail.com"),
+        reply_to = env_value("REPORT_REPLY_TO_EMAIL", feedback_config$to_email %||% "cgevviewer@gmail.com"),
         logo_path = env_value("REPORT_LOGO_PATH", feedback_config$logo_path),
         public_url = sub("/+$", "", env_value("CGV_PUBLIC_BASE_URL", feedback_config$public_url))
     )
