@@ -415,7 +415,7 @@ cgv_desktop_downloads_page <- function() {
           tags$a(
             class = "cgv-download-release-link",
             `data-cgv-release-center` = "true",
-            href = "https://github.com/raulrojas22/CGV-Desktop-Releases/releases",
+            href = "https://github.com/raulrojas22/CGeV-Desktop-Releases/releases",
             target = "_blank",
             rel = "noopener noreferrer",
             tags$i(class = "fas fa-file-shield"),
@@ -424,7 +424,7 @@ cgv_desktop_downloads_page <- function() {
           ),
           tags$a(
             class = "cgv-download-release-link",
-            href = "https://github.com/raulrojas22/CGV-Desktop-Releases/blob/master/CODE_SIGNING_POLICY.md",
+            href = "https://github.com/raulrojas22/CGeV-Desktop-Releases/blob/master/CODE_SIGNING_POLICY.md",
             target = "_blank",
             rel = "noopener noreferrer",
             tags$i(class = "fas fa-signature"),
@@ -433,7 +433,7 @@ cgv_desktop_downloads_page <- function() {
           ),
           tags$a(
             class = "cgv-download-release-link",
-            href = "https://github.com/raulrojas22/CGV-Desktop-Releases/blob/master/PRIVACY.md",
+            href = "https://github.com/raulrojas22/CGeV-Desktop-Releases/blob/master/PRIVACY.md",
             target = "_blank",
             rel = "noopener noreferrer",
             tags$i(class = "fas fa-user-shield"),

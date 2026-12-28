@@ -79,9 +79,9 @@ if (packageJson.homepage !== "https://cgev.mobilomics.org") {
 if (
   publish.provider !== "github" ||
   publish.owner !== "raulrojas22" ||
-  publish.repo !== "CGV-Desktop-Releases"
+  publish.repo !== "CGeV-Desktop-Releases"
 ) {
-  throw new Error("Desktop updates and installer publication must use raulrojas22/CGV-Desktop-Releases exclusively.");
+  throw new Error("Desktop updates and installer publication must use raulrojas22/CGeV-Desktop-Releases exclusively.");
 }
 if (publish.releaseType !== "draft") {
   throw new Error("Desktop packaging must create draft releases so installers can be reviewed before publication.");
@@ -135,7 +135,7 @@ for (const releaseSurfacePath of [downloadJsPath, downloadUiPath]) {
     throw new Error(`Missing Desktop release surface: ${releaseSurfacePath}`);
   }
   const releaseSurface = fs.readFileSync(releaseSurfacePath, "utf8");
-  if (!releaseSurface.includes("raulrojas22/CGV-Desktop-Releases/releases")) {
+  if (!releaseSurface.includes("raulrojas22/CGeV-Desktop-Releases/releases")) {
     throw new Error(`${path.basename(releaseSurfacePath)} must link to the dedicated CGV Desktop release repository.`);
   }
   if (releaseSurface.includes("raulrojas22/CGV/releases")) {

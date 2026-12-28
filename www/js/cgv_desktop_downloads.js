@@ -3,8 +3,8 @@
 
   var RELEASE_SOURCE_CONFIG = "desktop-release-source.json";
   var DEFAULT_GITHUB_SOURCE = {
-    api: "https://api.github.com/repos/raulrojas22/CGV-Desktop-Releases/releases?per_page=20",
-    center: "https://github.com/raulrojas22/CGV-Desktop-Releases/releases",
+    api: "https://api.github.com/repos/raulrojas22/CGeV-Desktop-Releases/releases?per_page=20",
+    center: "https://github.com/raulrojas22/CGeV-Desktop-Releases/releases",
     label: "GitHub Releases",
     centerLabel: "Open release center",
     centerIcon: "fab fa-github"

@@ -6,7 +6,7 @@ Esta guía genera y publica los instaladores nuevos con identidad visible
 - paquete Electron: `cgv-desktop`;
 - app ID: `org.cgv.desktop`;
 - repositorio fuente: `raulrojas22/CGV`;
-- repositorio de actualizaciones: `raulrojas22/CGV-Desktop-Releases`;
+- repositorio de actualizaciones: `raulrojas22/CGeV-Desktop-Releases`;
 - datos y configuración: carpeta histórica `CGV Desktop` en cada sistema;
 - variables, eventos y rutas internas: `CGV_*` y `cgv-*`.
 
@@ -140,7 +140,7 @@ regenera `latest.yml` y el blockmap desde los bytes ya firmados.
 
 ```bash
 gh release view v1.2.0 \
-  --repo raulrojas22/CGV-Desktop-Releases \
+  --repo raulrojas22/CGeV-Desktop-Releases \
   --json name,isDraft,assets,url
 ```
 
@@ -151,7 +151,7 @@ el checksum parcial por el conjunto final:
 cd /path/to/CGeV
 
 gh release upload v1.2.0 \
-  --repo raulrojas22/CGV-Desktop-Releases \
+  --repo raulrojas22/CGeV-Desktop-Releases \
   --clobber \
   INSTALABLES-FINALES/CGeV-Desktop-1.2.0-macOS-arm64.dmg \
   INSTALABLES-FINALES/CGeV-Desktop-1.2.0-macOS-arm64.zip \
@@ -172,12 +172,12 @@ Mantén el draft privado hasta terminar las pruebas. Luego:
 
 ```bash
 gh release edit v1.2.0 \
-  --repo raulrojas22/CGV-Desktop-Releases \
+  --repo raulrojas22/CGeV-Desktop-Releases \
   --title "CGeV Desktop 1.2.0" \
   --notes-file desktop/RELEASE_NOTES_v1.2.0.md
 
 gh release edit v1.2.0 \
-  --repo raulrojas22/CGV-Desktop-Releases \
+  --repo raulrojas22/CGeV-Desktop-Releases \
   --draft=false \
   --latest
 ```

@@ -20,8 +20,8 @@ This document is the prepared application packet for CGeV Desktop. Do not submit
 - **Project Name:** CGeV — Comparative Gene Viewer
 - **Repository URL:** https://github.com/raulrojas22/CGeV
 - **Homepage URL:** https://cgev.mobilomics.org
-- **Download URL:** https://github.com/raulrojas22/CGV-Desktop-Releases
-- **Privacy Policy URL:** https://github.com/raulrojas22/CGV-Desktop-Releases/blob/master/PRIVACY.md
+- **Download URL:** https://github.com/raulrojas22/CGeV-Desktop-Releases
+- **Privacy Policy URL:** https://github.com/raulrojas22/CGeV-Desktop-Releases/blob/master/PRIVACY.md
 - **Wikipedia URL:** leave empty
 - **Tagline:** A guided, gene-first workspace for comparing gene structures, transcripts, alignments, and genomic context across species.
 - **Description:** Comparative Gene Viewer is an open-source bioinformatics application for interactive gene-structure analysis within and across species. Its web and desktop interfaces combine gene discovery, transcript comparison, cross-species alignments, genomic context, analytics, and publication-ready exports in one guided workspace. CGeV Desktop runs the analysis service locally and stores reference datasets and user work on the user's computer.
@@ -52,4 +52,4 @@ Configure these in the `raulrojas22/CGV` repository only after SignPath creates 
 - `SIGNPATH_SIGNING_POLICY_SLUG` — expected production value: `release-signing`
 - `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG` — recommended value: `windows-installer-zip`
 
-To create draft releases in the separate download repository, also configure a fine-grained GitHub token as `CGV_DESKTOP_RELEASE_TOKEN`, restricted to `raulrojas22/CGV-Desktop-Releases` with **Contents: read and write**. Never place any token in source files, workflow variables, logs, release notes, or downloadable artifacts.
+To create draft releases in the separate download repository, also configure a fine-grained GitHub token as `CGV_DESKTOP_RELEASE_TOKEN`, restricted to `raulrojas22/CGeV-Desktop-Releases` with **Contents: read and write**. Never place any token in source files, workflow variables, logs, release notes, or downloadable artifacts.

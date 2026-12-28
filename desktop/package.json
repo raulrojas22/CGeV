@@ -177,7 +177,7 @@
     "publish": {
       "provider": "github",
       "owner": "raulrojas22",
-      "repo": "CGV-Desktop-Releases",
+      "repo": "CGeV-Desktop-Releases",
       "releaseType": "draft"
     }
   },

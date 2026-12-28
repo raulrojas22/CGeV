@@ -6,7 +6,7 @@ Electron window with its own scientific runtime and persistent data workspace.
 Version 1.2.0 changed the operating-system-visible product name from
 `CGV Desktop` to `CGeV Desktop`. Compatibility identifiers remain unchanged:
 the Electron package is still `cgv-desktop`, the app ID is still
-`org.cgv.desktop`, updates still use `CGV-Desktop-Releases`, and all supported
+`org.cgv.desktop`, updates still use `CGeV-Desktop-Releases`, and all supported
 systems explicitly reuse the historical `CGV Desktop` user-data directory.
 
 ## Development
